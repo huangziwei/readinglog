@@ -524,6 +524,20 @@ svg text {
 .hero .meter b {
   font-size: 13px;
 }
+/* `.standing`: a paper book's meter, its `.marks` beside it */
+.hero .standing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.hero .standing .meter {
+  flex: 1 1 320px;
+}
+.hero .standing .marks {
+  display: flex;
+  gap: 6px;
+}
 .figures {
   display: flex;
   gap: 34px;
@@ -2063,6 +2077,17 @@ select.box {
 .ledger .sitting .pages,
 .ledger .sitting .length {
   text-align: right;
+}
+.ledger .sitting .pages {
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 10px;
+}
+.ledger .sitting .ended {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
 }
 .ledger .sitting .edit {
   border: none;

@@ -1,6 +1,6 @@
-//! Paper books: a `p` row states a book read on paper and a `q` row one sitting in it, both
-//! written on the desktop and carried beside the rows a Kindle derives as `w` rows are.
-//! [`Record::lay_paper`] lays them in as the books and sittings every figure is built from.
+//! `p` and `q` rows: a book read on paper and one sitting in it, both written on the desktop and
+//! carried beside the rows a Kindle derives as `w` rows are; [`Record::lay_paper`] lays them in as
+//! the books and sittings every figure is built from.
 
 use std::cmp::Reverse;
 use std::fmt::Write as _;
@@ -10,8 +10,7 @@ use crate::log::sitting::{Measure, Sitting, Stretch};
 use crate::record::{Book, FINISHED_PERCENT, Record};
 use crate::written::{after, escaped, later, unescaped};
 
-/// `PAPER_FROM`: where paper books' extents start. A Kindle states 32-bit positions, so no Kindle
-/// book or sitting reaches one.
+/// `PAPER_FROM`: where paper books' extents start, past every 32-bit position a Kindle states.
 pub const PAPER_FROM: i64 = 1 << 36;
 
 /// `KEY_PREFIX`: what a paper book's key opens with.
@@ -39,9 +38,12 @@ pub struct PaperBook {
     pub author: String,
     /// `language`: a language code, as a Kindle's library states one.
     pub language: String,
-    /// `cover`: where its cover sits on the Kindle, under `covers::COVERS_DIR`, as a `b` row's
-    /// `cover` names a Kindle book's; empty for none.
+    /// `cover`: where its cover sits on the Kindle, under `covers::COVERS_DIR`; empty for none.
     pub cover: String,
+    /// `finished`: the reader's mark: the reading standing read through, at whatever page.
+    pub finished: bool,
+    /// `restarted`: each reading set aside, ascending, as the instant its newest sitting closed.
+    pub restarted: Vec<String>,
 }
 
 impl PaperBook {
@@ -57,7 +59,7 @@ impl PaperBook {
     }
 
     /// `as_book`: the [`Book`] this draws as before any sitting: at 0, or unstated where it holds
-    /// no page; kept, so it is listed while nothing is read.
+    /// no page; kept, listed while nothing is read.
     pub fn as_book(&self) -> Book {
         Book {
             extent: self.extent(),
@@ -74,6 +76,66 @@ impl PaperBook {
             kept: true,
             ..Book::default()
         }
+    }
+
+    /// `reading_of`: the reading a sitting opening at `from` is in, the first 0: how many of
+    /// [`Self::restarted`] it opens at or after.
+    pub fn reading_of(&self, from: &str) -> usize {
+        self.restarted
+            .iter()
+            .filter(|at| from >= at.as_str())
+            .count()
+    }
+
+    /// `reads_through`: whether a sitting closing on `page` brings the bar it draws to
+    /// [`FINISHED_PERCENT`].
+    pub fn reads_through(&self, page: i64) -> bool {
+        self.pages > 0
+            && stored((page as f64 / self.pages as f64).clamp(0.0, 1.0) * 100.0) >= FINISHED_PERCENT
+    }
+}
+
+/// `Standing`: the reading a paper book stands in: its sittings stating a time, whether one of
+/// them closes on the last page, and the reader's mark.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Standing {
+    pub sittings: usize,
+    pub read_through: bool,
+    pub marked: bool,
+}
+
+impl Standing {
+    /// `finished`: read through, or marked where it holds a sitting.
+    pub fn finished(&self) -> bool {
+        self.read_through || (self.marked && self.sittings > 0)
+    }
+
+    /// `can_mark`: whether [`Record::mark_paper`] can set the mark: a sitting held, short of
+    /// [`Self::finished`].
+    pub fn can_mark(&self) -> bool {
+        self.sittings > 0 && !self.finished()
+    }
+
+    /// `can_unmark`: whether [`Record::mark_paper`] can take the mark off: finished by the mark
+    /// alone, no sitting closing on the last page.
+    pub fn can_unmark(&self) -> bool {
+        self.finished() && !self.read_through
+    }
+}
+
+/// `closes_on`: the page `s` leaves the bookmark at as [`drawn`] reckons it, never short of the
+/// page it opened on.
+fn closes_on(s: &PaperSitting) -> i64 {
+    s.to_page.max(s.from_page)
+}
+
+/// `standing`: the [`Standing`] of `book`'s reading whose sittings are `reading`.
+fn standing(book: &PaperBook, reading: &[&PaperSitting]) -> Standing {
+    let dated = || reading.iter().filter(|s| s.span().is_some());
+    Standing {
+        sittings: dated().count(),
+        read_through: dated().any(|s| book.reads_through(closes_on(s))),
+        marked: book.finished,
     }
 }
 
@@ -120,7 +182,7 @@ pub enum Refusal {
     Backwards,
     /// `TooLong`: a sitting running past a day.
     TooLong,
-    /// `Ahead`: a sitting closing after now.
+    /// `Ahead`: a sitting closing after `now`.
     Ahead,
     /// `Pages`: pages outside 0 ≤ from ≤ to ≤ the book's pages.
     Pages,
@@ -130,6 +192,10 @@ pub enum Refusal {
     NoBook,
     /// `NoSitting`: no paper sitting standing by the name given.
     NoSitting,
+    /// `Unread`: a reading marked finished before any sitting in it.
+    Unread,
+    /// `Unfinished`: a reading restarted short of finished.
+    Unfinished,
 }
 
 impl std::fmt::Display for Refusal {
@@ -146,6 +212,8 @@ impl std::fmt::Display for Refusal {
             Self::Overlaps => "another paper sitting covers that time",
             Self::NoBook => "no such paper book",
             Self::NoSitting => "no such paper sitting",
+            Self::Unread => "a reading is finished once a sitting in it is logged",
+            Self::Unfinished => "a reading is restarted once it is finished",
         })
     }
 }
@@ -201,9 +269,9 @@ pub fn key(added: &str) -> String {
     format!("{KEY_PREFIX}{}", digits(added))
 }
 
-/// `is_paper`: whether `key` is one [`key`] makes, alone or with the `@` and number a desktop
-/// marks one Kindle's keys with among several. A Kindle book a sidecar alone names takes its
-/// file's name as its key, so the prefix alone proves nothing.
+/// `is_paper`: whether `key` is one [`key`] makes, alone or with the `@` and number a desktop marks
+/// one Kindle's keys with among several; a Kindle book a sidecar alone names takes its file's name
+/// as its key, the prefix alone proving nothing.
 pub fn is_paper(key: &str) -> bool {
     let Some(rest) = key.strip_prefix(KEY_PREFIX).map(str::as_bytes) else {
         return false;
@@ -222,7 +290,7 @@ const COVER_PREFIX: &str = "paper_";
 
 /// `cover_name`: the file a cover set at `at` on the book added at `added` takes under
 /// `covers::COVERS_DIR`: `paper_20261126T154512_20261127T090000.jpg`, a name each time one is
-/// set, so no cache holds the picture it replaced.
+/// set, no cache holding the picture it replaced.
 pub fn cover_name(added: &str, at: &str) -> String {
     format!("{COVER_PREFIX}{}_{}.jpg", digits(added), digits(at))
 }
@@ -257,9 +325,9 @@ fn state(deleted: bool) -> &'static str {
     }
 }
 
-/// `write_book`: a `p` row.
+/// `write_book`: a `p` row, its `finished` and `restarted` fields only where either is set.
 pub(crate) fn write_book(out: &mut String, b: &PaperBook) {
-    let _ = writeln!(
+    let _ = write!(
         out,
         "{BOOK_ROW}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         b.added,
@@ -271,6 +339,10 @@ pub(crate) fn write_book(out: &mut String, b: &PaperBook) {
         escaped(&b.language),
         escaped(&b.cover),
     );
+    if b.finished || !b.restarted.is_empty() {
+        let _ = write!(out, "\t{}\t{}", u8::from(b.finished), b.restarted.join(";"));
+    }
+    out.push('\n');
 }
 
 /// `read_book`: a `p` row's fields past the first as a [`PaperBook`], `None` where it names no
@@ -286,6 +358,15 @@ pub(crate) fn read_book<'a>(f: &mut impl Iterator<Item = &'a str>) -> Option<Pap
     let author = unescaped(next());
     let language = unescaped(next());
     let cover = unescaped(next());
+    let finished = next().trim() == "1";
+    let mut restarted: Vec<String> = next()
+        .split(';')
+        .map(str::trim)
+        .filter(|at| instant(at).is_some())
+        .map(String::from)
+        .collect();
+    restarted.sort();
+    restarted.dedup();
     Some(PaperBook {
         edited: match edited.is_empty() {
             true => added.clone(),
@@ -298,6 +379,8 @@ pub(crate) fn read_book<'a>(f: &mut impl Iterator<Item = &'a str>) -> Option<Pap
         author,
         language,
         cover,
+        finished,
+        restarted,
     })
 }
 
@@ -357,8 +440,8 @@ pub(crate) fn owns(line: &str) -> bool {
     }
 }
 
-/// `take_rows` takes `fresh` into `held`, each row by the moment `name` answers: one `held` lacks
-/// is added, and of two copies the later `edited` stands. Answers whether anything moved.
+/// `take_rows` takes `fresh` into `held` by the moment `name` answers, adding one `held` lacks and
+/// standing the later `edited` of two copies, and answers whether anything moved.
 fn take_rows<T: Clone>(
     held: &mut Vec<T>,
     fresh: &[T],
@@ -398,19 +481,29 @@ fn left(spent: i64, share: f64, percent: f64) -> Option<i64> {
     Some((spent as f64 * ahead / share) as i64)
 }
 
-/// `drawn`: `book` as the [`Book`] it draws as, and `read`, its live sittings in the order read,
-/// as the [`Sitting`]s they draw as: one a day each runs into, cut at midnight as the Kindle cuts
-/// one, seconds by the clock either side and the pages in the same share. `None` where `book`
-/// names no extent.
+/// `began`: the day the reading after the boundary `at` opens on, as `Book::restarted_on` states
+/// one: the day the first of `read` opening at or after `at` opens, or the day after `at`'s.
+fn began(at: i64, read: &[&PaperSitting]) -> i64 {
+    read.iter()
+        .filter_map(|s| s.span())
+        .map(|(from, _)| from)
+        .find(|from| *from >= at)
+        .map_or(at.div_euclid(DAY_SECS) + 1, |from| {
+            from.div_euclid(DAY_SECS)
+        })
+}
+
+/// `drawn`: `book` as the [`Book`] it draws as, where its reading's newest sitting closed (0 before
+/// one), finished as [`Standing`] says, each of `restarted` a day [`began`] states; `read` as its
+/// [`Sitting`]s, each cut at midnight, its pages shared by the clock; `None` for no extent.
 fn drawn(book: &PaperBook, read: &[&PaperSitting]) -> Option<(Book, Vec<Sitting>)> {
     let extent = extent(&book.added)?;
     let key = key(&book.added);
     let pages = book.pages;
     let mut sittings = Vec::new();
     let mut percent = book.as_book().percent;
-    let mut finished = false;
-    // `spent` and `share`: the seconds of every part so far that covered a page, and the share of
-    // the book they covered, which the time left is projected off.
+    // `spent` and `share`: the seconds of every part laid that covered a page, and the share of the
+    // book they covered, which the time left is projected off.
     let (mut spent, mut share) = (0_i64, 0.0_f64);
     for s in read {
         let Some((from, to)) = s.span() else {
@@ -445,7 +538,6 @@ fn drawn(book: &PaperBook, read: &[&PaperSitting]) -> Option<(Book, Vec<Sitting>
                 }];
                 part.covered = covered;
                 percent = stored(of(closed) * 100.0);
-                finished |= percent >= FINISHED_PERCENT;
                 if covered > 0.0 {
                     spent += seconds;
                     share += covered;
@@ -456,9 +548,25 @@ fn drawn(book: &PaperBook, read: &[&PaperSitting]) -> Option<(Book, Vec<Sitting>
             start = end;
         }
     }
+    let reading: Vec<&PaperSitting> = read
+        .iter()
+        .copied()
+        .filter(|s| book.reading_of(&s.from) == book.restarted.len())
+        .collect();
+    let standing = standing(book, &reading);
+    if standing.sittings == 0 {
+        percent = book.as_book().percent;
+    }
+    let restarted_on = book
+        .restarted
+        .iter()
+        .filter_map(|at| instant(at))
+        .map(|at| began(at, read))
+        .collect();
     let book = Book {
         percent,
-        finished,
+        finished: standing.finished(),
+        restarted_on,
         ..book.as_book()
     };
     Some((book, sittings))
@@ -540,16 +648,67 @@ impl Record {
         out
     }
 
-    /// `bookmark`: where the book added at `added` was put down: the page its last sitting closed
-    /// on, 0 before any.
-    pub fn bookmark(&self, added: &str) -> i64 {
+    /// `paper_reading`: the sittings of the reading the book added at `added` stands in, in the
+    /// order read.
+    pub fn paper_reading(&self, added: &str) -> Vec<&PaperSitting> {
+        let Some(book) = self.paper_book(added) else {
+            return Vec::new();
+        };
         self.paper_sittings_of(added)
-            .last()
-            .map_or(0, |s| s.to_page)
+            .into_iter()
+            .filter(|s| book.reading_of(&s.from) == book.restarted.len())
+            .collect()
     }
 
-    /// `add_paper_book` holds a new paper book, added at `at`, moved a second on while another
-    /// book holds the same moment. Answers the moment that names it.
+    /// `paper_standing`: the [`Standing`] of the reading the book added at `added` stands in.
+    pub fn paper_standing(&self, added: &str) -> Option<Standing> {
+        let book = self.paper_book(added)?;
+        Some(standing(book, &self.paper_reading(added)))
+    }
+
+    /// `bookmark`: where the book added at `added` was put down: the page the last sitting of its
+    /// reading standing closed on, 0 before any.
+    pub fn bookmark(&self, added: &str) -> i64 {
+        self.paper_reading(added).last().map_or(0, |s| s.to_page)
+    }
+
+    /// `mark_paper` sets the mark on the reading the book added at `added` stands in, or takes it
+    /// off, as of `now`; [`Refusal::Unread`] for a mark on a reading holding no sitting.
+    pub fn mark_paper(&mut self, added: &str, finished: bool, now: &str) -> Result<(), Refusal> {
+        let standing = self.paper_standing(added).ok_or(Refusal::NoBook)?;
+        if finished && standing.sittings == 0 {
+            return Err(Refusal::Unread);
+        }
+        let book = self.live_paper_book(added)?;
+        book.finished = finished;
+        book.edited = after(&book.edited, now);
+        Ok(())
+    }
+
+    /// `restart_paper` sets the reading the book added at `added` stands in aside as of `now`, at
+    /// the instant its newest sitting closed, and takes the mark off: the next sitting opens a
+    /// new reading. [`Refusal::Unfinished`] for a reading short of [`Standing::finished`].
+    pub fn restart_paper(&mut self, added: &str, now: &str) -> Result<(), Refusal> {
+        let standing = self.paper_standing(added).ok_or(Refusal::NoBook)?;
+        let closed = self
+            .paper_reading(added)
+            .iter()
+            .filter(|s| s.span().is_some())
+            .map(|s| s.to.clone())
+            .max();
+        let Some(closed) = closed.filter(|_| standing.finished()) else {
+            return Err(Refusal::Unfinished);
+        };
+        let book = self.live_paper_book(added)?;
+        book.restarted.push(closed);
+        book.restarted.sort();
+        book.finished = false;
+        book.edited = after(&book.edited, now);
+        Ok(())
+    }
+
+    /// `add_paper_book` holds a new paper book, added at `at`, moved a second on while another book
+    /// holds the same moment. `add_paper_book` answers the moment that names it.
     pub fn add_paper_book(
         &mut self,
         title: &str,
@@ -578,6 +737,8 @@ impl Record {
             author: author.trim().to_string(),
             language: language.trim().to_string(),
             cover: String::new(),
+            finished: false,
+            restarted: Vec::new(),
         });
         self.sort_paper();
         Ok(added)
@@ -605,9 +766,9 @@ impl Record {
         Ok(())
     }
 
-    /// `set_paper_cover` names a new cover on the book added at `added`, as of `now`: its row
-    /// states where it sits on the Kindle ([`on_the_kindle`]) under the name [`cover_name`] makes of
-    /// the moment the row takes. Answers that name, the file the picture is written to.
+    /// `set_paper_cover` names a new cover on the book added at `added` as of `now`, its row stating
+    /// where it sits on the Kindle ([`on_the_kindle`]) under the name [`cover_name`] makes of the
+    /// moment the row takes, and answers that name, the file the picture is written to.
     pub fn set_paper_cover(&mut self, added: &str, now: &str) -> Result<String, Refusal> {
         let book = self.live_paper_book(added)?;
         let at = after(&book.edited, now);
@@ -644,8 +805,8 @@ impl Record {
     }
 
     /// `log_paper_sitting` holds a sitting in the book added at `book`, from `from` to `to` and
-    /// from page `from_page` to `to_page`, logged at `now`, moved a second on while another
-    /// sitting holds the same moment. Answers the moment that names it.
+    /// from page `from_page` to `to_page`, logged at `now`, moved a second on while another sitting
+    /// holds the same moment. `log_paper_sitting` answers the moment that names it.
     pub fn log_paper_sitting(
         &mut self,
         book: &str,
@@ -1050,6 +1211,160 @@ mod tests {
         );
         assert_eq!(stats.books[0].time_left(StatsFrom::App), Some(0));
         assert_eq!(stats.books[0].time_left(StatsFrom::Kindle), Some(0));
+        // `standing`: the last page reached holds the mark, which no Mark Unfinished takes off.
+        let standing = held.paper_standing(ADDED).unwrap();
+        assert!(standing.read_through && !standing.can_unmark() && !standing.can_mark());
+        held.mark_paper(ADDED, false, "2026-11-06T08:00:00")
+            .unwrap();
+        assert!(held.drawn().record.books[0].finished);
+    }
+
+    #[test]
+    fn a_reading_marked_finished_short_of_its_end_stands_finished_and_its_row_says_so() {
+        let mut held = record();
+        let unmarked = held.text();
+        let row = |text: &str| -> String {
+            text.lines()
+                .find(|l| l.starts_with("p\t"))
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            row(&unmarked).split('\t').count(),
+            9,
+            "a row carrying no mark writes no field for one"
+        );
+        let standing = held.paper_standing(ADDED).unwrap();
+        assert_eq!(
+            standing,
+            Standing {
+                sittings: 2,
+                read_through: false,
+                marked: false
+            }
+        );
+        assert!(standing.can_mark() && !standing.can_unmark());
+        held.mark_paper(ADDED, true, "2026-11-06T08:00:00").unwrap();
+        assert_eq!(held.paper_books[0].edited, "2026-11-06T08:00:00");
+        let text = held.text();
+        assert!(row(&text).ends_with("\t1\t"), "{}", row(&text));
+        let read = Record::from_text(&text);
+        assert_eq!(read.paper_books, held.paper_books);
+        let drawn = held.drawn().record;
+        assert!(drawn.books[0].finished);
+        assert_eq!(drawn.books[0].percent, 40.0, "the bar's figure stands");
+        let stats = Stats::drawn(
+            &held,
+            day("2026-11-06"),
+            true,
+            StatsFrom::App,
+            SittingFloor::All,
+        );
+        let book = &stats.books[0];
+        assert!(book.is_finished() && book.times_finished() == 1);
+        assert_eq!(book.time_left(StatsFrom::App), Some(0));
+        assert!(held.paper_standing(ADDED).unwrap().can_unmark());
+        held.mark_paper(ADDED, false, "2026-11-06T09:00:00")
+            .unwrap();
+        assert!(!held.drawn().record.books[0].finished);
+        // `Thin`: no sitting, no day to be finished on.
+        let thin = held
+            .add_paper_book("Thin", "", "", 10, "2026-11-01T11:00:00")
+            .unwrap();
+        assert_eq!(held.mark_paper(&thin, true, NOW), Err(Refusal::Unread));
+        assert_eq!(
+            held.mark_paper("2026-11-01T12:00:00", true, NOW),
+            Err(Refusal::NoBook)
+        );
+    }
+
+    #[test]
+    fn a_restart_sets_the_finished_reading_aside_and_the_next_sitting_opens_another() {
+        let mut held = record();
+        assert_eq!(
+            held.restart_paper(ADDED, NOW),
+            Err(Refusal::Unfinished),
+            "a reading short of finished is not set aside"
+        );
+        held.mark_paper(ADDED, true, NOW).unwrap();
+        held.restart_paper(ADDED, "2026-11-05T09:00:00").unwrap();
+        let book = held.paper_book(ADDED).unwrap();
+        assert_eq!(
+            book.restarted,
+            vec!["2026-11-04T00:30:00"],
+            "set aside where its newest sitting closed"
+        );
+        assert!(!book.finished);
+        assert_eq!(held.paper_standing(ADDED), Some(Standing::default()));
+        assert_eq!(held.bookmark(ADDED), 0, "the log form opens on page 0");
+        let drawn = held.drawn().record;
+        assert_eq!(drawn.books[0].percent, 0.0);
+        assert!(!drawn.books[0].finished);
+        assert_eq!(drawn.books[0].restarted_on, vec![day("2026-11-05")]);
+        let stats = |held: &Record| {
+            Stats::drawn(
+                held,
+                day("2026-11-07"),
+                true,
+                StatsFrom::App,
+                SittingFloor::All,
+            )
+        };
+        assert_eq!(stats(&held).books[0].times_finished(), 1);
+        assert_eq!(stats(&held).book_readings(0).len(), 1);
+
+        // `later`: the second reading's first sitting, typed in the day after, then one of the
+        // first reading's typed in late, each landing in the reading its time falls in.
+        let later = "2026-11-07T08:00:00";
+        held.log_paper_sitting(
+            ADDED,
+            ("2026-11-06T20:00:00", "2026-11-06T21:00:00"),
+            (0, 30),
+            later,
+        )
+        .unwrap();
+        held.log_paper_sitting(
+            ADDED,
+            ("2026-11-03T08:00:00", "2026-11-03T08:30:00"),
+            (50, 60),
+            later,
+        )
+        .unwrap();
+        let reading: Vec<(i64, i64)> = held
+            .paper_reading(ADDED)
+            .iter()
+            .map(|s| (s.from_page, s.to_page))
+            .collect();
+        assert_eq!(reading, vec![(0, 30)]);
+        assert_eq!(held.bookmark(ADDED), 30);
+        let drawn = held.drawn().record;
+        assert_eq!(drawn.books[0].percent, 15.0);
+        assert_eq!(drawn.books[0].restarted_on, vec![day("2026-11-06")]);
+        let stats_now = stats(&held);
+        assert_eq!(
+            stats_now.book_readings(0),
+            vec![
+                (day("2026-11-02"), day("2026-11-04")),
+                (day("2026-11-06"), day("2026-11-06"))
+            ]
+        );
+        assert_eq!(stats_now.books[0].times_finished(), 1);
+
+        // `mark_paper` and `restart_paper` over the second reading: two readings read through, the
+        // boundaries riding the row to another copy.
+        held.mark_paper(ADDED, true, later).unwrap();
+        assert_eq!(stats(&held).books[0].times_finished(), 2);
+        held.restart_paper(ADDED, later).unwrap();
+        let text = held.text();
+        let row = text.lines().find(|l| l.starts_with("p\t")).unwrap();
+        assert!(
+            row.ends_with("\t0\t2026-11-04T00:30:00;2026-11-06T21:00:00"),
+            "{row}"
+        );
+        let mut kindle = Record::default();
+        assert!(kindle.take_written(&Record::from_text(&text)));
+        assert_eq!(kindle.paper_books, held.paper_books);
+        assert_eq!(stats(&held).books[0].times_finished(), 2);
     }
 
     #[test]

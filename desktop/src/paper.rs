@@ -1,8 +1,6 @@
-//! Paper books written here: `p` and `q` rows of the record of a Kindle this
-//! workspace holds, which that Kindle takes at its next sync and draws as it
-//! draws its own books, and their covers beside the Kindle's own. [`add_book`]
-//! … [`delete`] write them, each refusal a `paper::Refusal`, [`NoKindle`] or
-//! [`NotAPicture`] the window states in its own words.
+//! [`add_book`] … [`restart`] write paper books as `p` and `q` rows of a Kindle's record this
+//! workspace holds, their covers beside the Kindle's own, for that Kindle to take at its next sync;
+//! each refusal a `paper::Refusal`, [`NoKindle`] or [`NotAPicture`] the window words.
 
 use std::path::Path;
 
@@ -17,9 +15,9 @@ use crate::kindles::Source;
 use crate::metadata::suggested_language;
 use crate::workspace::{Workspace, keep_written, now, write_file};
 
-/// `NewBook`: a paper book as the window adds it, `cover` naming a picture on
-/// disk to take as its cover. Its row's language is the one its characters say,
-/// where they say one; the reader states one as a tag, as on any book.
+/// `NewBook`: a paper book as the window adds it, `cover` naming a picture on disk to take as its
+/// cover; its row's language is the one its characters say, where they say one; the reader states
+/// one as a tag, as on any book.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct NewBook {
     pub title: String,
@@ -66,8 +64,7 @@ impl Read {
     }
 }
 
-/// `NoKindle`: why a paper book has nowhere to go: the workspace holds no
-/// Kindle's record for its rows to ride in.
+/// `NoKindle`: why a paper book has nowhere to go: the workspace holds no Kindle's record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoKindle;
 
@@ -79,8 +76,7 @@ impl std::fmt::Display for NoKindle {
 
 impl std::error::Error for NoKindle {}
 
-/// `NotAPicture`: why a cover was not taken: its file decodes as none of JPEG,
-/// PNG, WebP, GIF and BMP.
+/// `NotAPicture`: why a cover was not taken: it decodes as none of JPEG, PNG, WebP, GIF and BMP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotAPicture;
 
@@ -92,17 +88,15 @@ impl std::fmt::Display for NotAPicture {
 
 impl std::error::Error for NotAPicture {}
 
-/// `COVER_BOX`: the box a cover is fitted within, never sampled up to it: past
-/// the window's largest cover at twice its pixels, and the Kindle's.
+/// `COVER_BOX`: the box a cover fits in, past the window's largest at 2x and the Kindle's.
 const COVER_BOX: (u32, u32) = (400, 600);
 
 /// `COVER_QUALITY`: the JPEG quality a cover is written at.
 const COVER_QUALITY: u8 = 88;
 
-/// `fitted`: the picture at `path`, a JPEG, PNG, WebP, GIF or BMP told by its bytes, as a cover
-/// is kept: turned the way its EXIF orientation says, fitted within [`COVER_BOX`], its
-/// transparency laid on white, a baseline JPEG with no metadata; [`NotAPicture`] where it decodes
-/// as none of them.
+/// `fitted`: the picture at `path`, a JPEG, PNG, WebP, GIF or BMP told by its bytes, as a cover is
+/// kept: turned as its EXIF says, fitted within [`COVER_BOX`] and never sampled up, laid on white,
+/// a baseline JPEG with no metadata; [`NotAPicture`] where it decodes as none of them.
 pub fn fitted(path: &Path) -> Result<Vec<u8>> {
     use image::ImageDecoder as _;
     let reader = image::ImageReader::open(path)
@@ -166,9 +160,9 @@ fn source(ws: &Workspace, kindle: &str) -> Result<Source> {
     Ok(held.swap_remove(at))
 }
 
-/// `add_book` adds `book` to the record of the Kindle `kindle` names, at the
-/// clock's moment, its cover with it where it names one, and answers the key
-/// the book draws under. A cover that is no picture adds nothing.
+/// `add_book` adds `book` to the record of the Kindle `kindle` names, at the clock's moment, its
+/// cover with it where it names one, and answers the key the book draws under; a cover that is no
+/// picture adds nothing.
 pub fn add_book(ws: &Workspace, kindle: &str, book: &NewBook) -> Result<String> {
     let mut source = source(ws, kindle)?;
     let language = suggested_language(&book.title, &book.author).unwrap_or_default();
@@ -257,6 +251,22 @@ pub fn edit(ws: &Workspace, kindle: &str, logged: &str, read: &Read) -> Result<(
 pub fn delete(ws: &Workspace, kindle: &str, logged: &str) -> Result<()> {
     let mut source = source(ws, kindle)?;
     source.record.delete_paper_sitting(logged, &now())?;
+    keep_written(&source)
+}
+
+/// `mark` marks the reading the book added at `added` stands in finished, at
+/// whatever page it stands on, or takes the mark off.
+pub fn mark(ws: &Workspace, kindle: &str, added: &str, finished: bool) -> Result<()> {
+    let mut source = source(ws, kindle)?;
+    source.record.mark_paper(added, finished, &now())?;
+    keep_written(&source)
+}
+
+/// `restart` sets the finished reading the book added at `added` stands in
+/// aside: the next sitting logged opens a new one.
+pub fn restart(ws: &Workspace, kindle: &str, added: &str) -> Result<()> {
+    let mut source = source(ws, kindle)?;
+    source.record.restart_paper(added, &now())?;
     keep_written(&source)
 }
 
@@ -399,6 +409,51 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_and_a_restart_land_in_the_kindles_record() {
+        let ws = with_kindle("paper-marked");
+        let new = NewBook {
+            title: "Notes at the Back".into(),
+            author: String::new(),
+            pages: 400,
+            cover: None,
+        };
+        add_book(&ws, "", &new).unwrap();
+        let dir = ws.kindle_dir("G000K1").join("record");
+        let added = Record::load(&dir).paper_books[0].added.clone();
+        let refused = |err: anyhow::Error| err.downcast_ref::<Refusal>().copied();
+        assert_eq!(
+            refused(mark(&ws, "", &added, true).unwrap_err()),
+            Some(Refusal::Unread)
+        );
+        log(
+            &ws,
+            "",
+            &added,
+            &read("2026-09-02", "21:10", "22:40", (0, 352)),
+        )
+        .unwrap();
+        assert_eq!(
+            refused(restart(&ws, "", &added).unwrap_err()),
+            Some(Refusal::Unfinished)
+        );
+        mark(&ws, "", &added, true).unwrap();
+        let held = Record::load(&dir);
+        assert!(held.paper_standing(&added).unwrap().finished());
+        assert!(
+            held.drawn()
+                .record
+                .books
+                .iter()
+                .any(|b| b.finished && b.percent == 88.0)
+        );
+        restart(&ws, "", &added).unwrap();
+        let held = Record::load(&dir);
+        assert_eq!(held.paper_books[0].restarted, vec!["2026-09-02T22:40:00"]);
+        assert_eq!(held.bookmark(&added), 0);
+        assert_eq!(held.sittings.len(), 1, "the Kindle's own rows stand");
+    }
+
+    #[test]
     fn a_folder_holding_no_kindle_has_nowhere_to_put_one_and_several_ask_which() {
         let ws = Workspace::create(&scratch("paper-nowhere")).unwrap();
         let new = NewBook {
@@ -477,7 +532,7 @@ mod tests {
         let [r, g, b] = front.get_pixel(100, 300).0;
         assert!(r < 45 && (45..=75).contains(&g) && b > 125, "{r} {g} {b}");
         assert!(front.get_pixel(300, 300).0.iter().all(|c| *c > 245));
-        // A GIF and a BMP.
+        // `wide.gif` and `square.bmp`: a GIF and a BMP.
         saved(&at("wide.gif"), (900, 300), [200, 40, 40, 255]);
         assert_eq!(size(&fitted(&at("wide.gif")).unwrap()), (400, 133));
         saved(&at("square.bmp"), (500, 500), [40, 120, 90, 255]);

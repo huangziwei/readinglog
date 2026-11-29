@@ -62,6 +62,8 @@ const WRITING = new Set([
   "delete_sitting",
   "set_paper_cover",
   "remove_paper_cover",
+  "mark_paper",
+  "restart_paper",
 ]);
 
 /** `call`: the command `name`'s answer, `err` flashed and thrown on, and `resync` set going where `WRITING` holds `name`. */
@@ -1467,6 +1469,17 @@ document.addEventListener("click", async (event) => {
       if (await call("delete_sitting", { kindle: paper.dataset.kindle, logged })) await show();
       break;
     }
+    case "mark-paper":
+      await call("mark_paper", {
+        kindle: paper.dataset.kindle,
+        added: paper.dataset.added,
+        finished: act.hasAttribute("data-finished"),
+      });
+      await show();
+      break;
+    case "restart-paper":
+      if (await call("restart_paper", { kindle: paper.dataset.kindle, added: paper.dataset.added })) await show();
+      break;
     case "pick-cover": {
       const picked = await call("pick_picture");
       if (picked) await chooseCover(act.closest("[data-paper-add]"), picked);

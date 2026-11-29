@@ -1122,7 +1122,7 @@ const JAPANESE: Strings = Strings {
     kind_circle: "囲み",
     kind_asterisk: "アスタリスク",
     kind_other: "その他",
-    read: "読了",
+    read: "読書時間",
     left: "残り",
 
     first_launch_1: "初回起動：Kindleに残るすべての記録を",

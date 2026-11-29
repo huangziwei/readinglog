@@ -52,6 +52,12 @@ pub(super) fn page(cx: &Ctx, at: usize, reading: Option<usize>, way: Way, query:
         (!query.is_empty()).then_some(query),
     );
     let charted = beside(cx.width);
+    let meter = format!(
+        "<div class=\"meter\"><div class=\"track\"><i style=\"width: {percent}%; background: {}\"></i></div><b>{}</b></div>",
+        hex(tone),
+        esc(&standing)
+    );
+    let meter = super::paper::standing(cx, at, &meter).unwrap_or(meter);
     // `jumps` take the bar where the two parts stand one over the other.
     let jumps = match charted {
         Some(_) => String::new(),
@@ -65,9 +71,7 @@ pub(super) fn page(cx: &Ctx, at: usize, reading: Option<usize>, way: Way, query:
     };
     let mut out = format!(
         "<div class=\"slim\" hidden><b{}>{}</b>{jumps}</div>\
-         <div class=\"hero\">{}<div class=\"words\"><h1{}>{}</h1>{}\
-         <div class=\"meter\"><div class=\"track\"><i style=\"width: {percent}%; background: {}\"></i></div><b>{}</b></div>\
-         <dl class=\"figures\">",
+         <div class=\"hero\">{}<div class=\"words\"><h1{}>{}</h1>{}{meter}<dl class=\"figures\">",
         lang(&book.language, &book.title),
         esc(&book.title),
         super::paper::jacket(cx, at)
@@ -75,8 +79,6 @@ pub(super) fn page(cx: &Ctx, at: usize, reading: Option<usize>, way: Way, query:
         lang(&book.language, &book.title),
         esc(&book.title),
         super::metadata::head(cx, at),
-        hex(tone),
-        esc(&standing)
     );
     // `s.left` stands only on a book short of `BookStat::is_finished`.
     let stated = book_view::headline(book, cx.from, s);

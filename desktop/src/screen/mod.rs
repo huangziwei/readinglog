@@ -1850,6 +1850,107 @@ mod tests {
     }
 
     #[test]
+    fn a_paper_books_meter_offers_the_mark_and_restart_its_reading_stands_for() {
+        let ws = Workspace::create(&scratch("screen-paper-marks")).unwrap();
+        record_of(
+            vec![book(100, "B1", "A Kindle Book")],
+            vec![sitting("2026-09-01T09:00:00", 100, 600)],
+        )
+        .save(&ws.kindle_dir("G000K1").join(crate::workspace::RECORD))
+        .unwrap();
+        let new = crate::paper::NewBook {
+            title: "Notes at the Back".into(),
+            author: String::new(),
+            pages: 400,
+            cover: None,
+        };
+        let key = crate::paper::add_book(&ws, "", &new).unwrap();
+        let added = Shown::of(&ws, clock()).unwrap().paper[0].1.paper_books[0]
+            .added
+            .clone();
+        let page = |route: &str| {
+            let shown = Shown::of(&ws, clock()).unwrap();
+            render(
+                Some(&shown),
+                &ws,
+                &Route::parse(route),
+                1072.0,
+                Covers::Files,
+                None,
+            )
+            .main
+        };
+        let paper = format!("/book/{key}");
+        let marks = |main: &str| -> String {
+            let (_, rest) = main.split_once("<span class=\"marks\">").unwrap();
+            rest.split_once("</span>").unwrap().0.to_string()
+        };
+        let log = |day: &str, from: &str, to: &str, pages: (i64, i64)| {
+            let read = crate::paper::Read {
+                day: day.into(),
+                from: from.into(),
+                to: to.into(),
+                from_page: pages.0,
+                to_page: pages.1,
+            };
+            crate::paper::log(&ws, "", &added, &read).unwrap();
+        };
+        // `marks`: empty beside the meter of a book holding no sitting.
+        let main = page(&paper);
+        assert!(main.contains(&format!(
+            "<div class=\"standing\" data-kindle=\"G000K1\" data-added=\"{added}\"><div class=\"meter\">"
+        )));
+        assert_eq!(marks(&main), "");
+        log("2026-09-02", "21:10", "22:40", (0, 352));
+        let main = page(&paper);
+        assert_eq!(
+            marks(&main),
+            "<button type=\"button\" class=\"chip\" data-act=\"mark-paper\" data-finished>Mark Finished</button>"
+        );
+        assert!(main.contains("<b>88%</b>"), "{main}");
+        assert!(!main.contains("class=\"ended\""));
+        crate::paper::mark(&ws, "", &added, true).unwrap();
+        let main = page(&paper);
+        assert!(main.contains("width: 100%") && main.contains("<b>Finished</b>"));
+        assert_eq!(
+            marks(&main),
+            "<button type=\"button\" class=\"chip\" data-act=\"mark-paper\">Mark Unfinished</button>\
+             <button type=\"button\" class=\"chip\" data-act=\"restart-paper\">Restart</button>"
+        );
+        assert!(
+            main.contains("<span class=\"pages\"><b class=\"ended\">Finished</b>pp. 0–352</span>")
+        );
+        crate::paper::restart(&ws, "", &added).unwrap();
+        let main = page(&paper);
+        assert!(main.contains("<b>0%</b>"), "{main}");
+        assert_eq!(marks(&main), "", "a reading of no sitting offers nothing");
+        assert!(
+            main.contains("name=\"from_page\" value=\"0\""),
+            "the log form opens on page 0"
+        );
+        assert_eq!(
+            main.matches("class=\"ended\"").count(),
+            1,
+            "the reading set aside"
+        );
+        // `(0, 400)`: a second reading to the end, Restart alone and each reading's close named.
+        log("2026-09-05", "20:00", "23:00", (0, 400));
+        let main = page(&paper);
+        assert_eq!(
+            marks(&main),
+            "<button type=\"button\" class=\"chip\" data-act=\"restart-paper\">Restart</button>"
+        );
+        assert_eq!(main.matches("class=\"ended\"").count(), 2);
+        assert!(
+            main.contains("READ THROUGH<span class=\"said\">2</span>"),
+            "{main}"
+        );
+        // `kindle`: a Kindle book's page, its meter standing alone.
+        let kindle = page("/book/B1");
+        assert!(kindle.contains("<div class=\"meter\">") && !kindle.contains("class=\"standing\""));
+    }
+
+    #[test]
     fn every_refusal_is_said_in_every_language() {
         use readinglog_native::paper::Refusal;
         let all = [

@@ -1,7 +1,6 @@
-//! The window: [`page`] draws the route its hash names through
-//! [`screen::render`]; the other commands import, set a setting, correct a
-//! highlight, write a note, add a paper book and log its sittings, delete a
-//! backup or everything, and ask.
+//! [`page`] draws the route the window's hash names through [`screen::render`]; the other commands
+//! import, set a setting, correct a highlight, write a note, add, mark and restart a paper book and
+//! log its sittings, delete a backup or everything, and ask.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -30,17 +29,17 @@ use crate::paper;
 use crate::screen::{self, Covers, Page, Route, Shown};
 use crate::workspace::{CONFIG_FILE, Workspace, now};
 
-/// The folder the window shows, and the record as last built off it.
+/// `Open`: the folder the window shows, and the record as last built off it.
 #[derive(Default)]
 struct Open {
     dir: Mutex<Option<PathBuf>>,
     shown: Mutex<Option<(Stamp, Arc<Shown>)>>,
-    /// The covers folders the asset protocol serves.
+    /// `served`: the covers folders the asset protocol serves.
     served: Mutex<Vec<PathBuf>>,
 }
 
-/// When each record and `CONFIG_FILE` were last written, with the records'
-/// sizes, and the clock's day.
+/// `Stamp`: when each record and `CONFIG_FILE` were last written, with the records' sizes, and the
+/// clock's day.
 type Stamp = (
     PathBuf,
     Vec<(Option<SystemTime>, Option<u64>)>,
@@ -48,7 +47,7 @@ type Stamp = (
     i64,
 );
 
-/// When the file at `path` was last written, and its size.
+/// `written`: when the file at `path` was last written, and its size.
 fn written(path: &Path) -> (Option<SystemTime>, Option<u64>) {
     let held = std::fs::metadata(path).ok();
     (
@@ -85,21 +84,21 @@ fn plugged() -> Option<DeviceInfo> {
     }
 }
 
-/// The file under the app's config folder naming the folder last opened.
+/// `LAST`: the file under the app's config folder naming the folder last opened.
 const LAST: &str = "workspace";
 
-/// The folder a first run keeps its record in, under Documents.
+/// `FOLDER`: the folder a first run keeps its record in, under Documents.
 const FOLDER: &str = "Reading Log";
 
-/// What a command answers: its value, or why not, in words.
+/// `Answer`: what a command answers: its value, or why not, in words.
 type Answer<T> = Result<T, String>;
 
 fn said(err: anyhow::Error) -> String {
     format!("{err:#}")
 }
 
-/// The folder the window shows: the one held, the one [`last`] names where none
-/// is held, or `FOLDER` under Documents, made by the first import into it.
+/// `folder`: the folder the window shows: the one held, the one [`last`] names where none is held,
+/// or `FOLDER` under Documents, made by the first import into it.
 fn folder(app: &AppHandle, open: &State<'_, Open>) -> Answer<PathBuf> {
     let mut held = open
         .dir
@@ -120,7 +119,7 @@ fn folder(app: &AppHandle, open: &State<'_, Open>) -> Answer<PathBuf> {
     Ok(dir)
 }
 
-/// The folder last opened, where it holds a `CONFIG_FILE`.
+/// `last`: the folder last opened, where it holds a `CONFIG_FILE`.
 fn last(app: &AppHandle) -> Option<PathBuf> {
     let file = app.path().app_config_dir().ok()?.join(LAST);
     let dir = PathBuf::from(std::fs::read_to_string(file).ok()?.trim());
@@ -133,8 +132,8 @@ fn remember(app: &AppHandle, dir: &Path) -> Answer<()> {
     std::fs::write(config.join(LAST), dir.to_string_lossy().as_bytes()).map_err(|e| e.to_string())
 }
 
-/// The record at `ws` built for the screens as of the clock's day, built again
-/// only where its [`stamp`] has moved.
+/// `shown`: the record at `ws` built for the screens as of the clock's day, built again only where
+/// its [`stamp`] has moved.
 fn shown(open: &State<'_, Open>, ws: &Workspace) -> Answer<Option<Arc<Shown>>> {
     let (today, _) = date::now();
     let now = stamp(ws, today);
@@ -184,21 +183,21 @@ async fn page(app: AppHandle, open: State<'_, Open>, route: String, width: f64) 
     ))
 }
 
-/// The cut serial of the Kindle [`plugged`] answers.
+/// `kindle`: the cut serial of the Kindle [`plugged`] answers.
 #[tauri::command]
 async fn kindle() -> Option<String> {
     plugged().map(|d| cut_serial(&d.serial))
 }
 
-/// The clock's day, the one [`page`] draws as today.
+/// `today`: the clock's day, the one [`page`] draws as today.
 #[tauri::command]
 fn today() -> i64 {
     date::now().0
 }
 
-/// What an import says: `flash`, what the record gained in the window's words, or
-/// why nothing came in; where that is a Kindle the folder does not take,
-/// `kindle`, its cut serial, and `act`, the button choosing a folder for it.
+/// `Brought`: what an import says: `flash`, what the record gained in the window's words, or why
+/// nothing came in; where that is a Kindle the folder does not take, `kindle`, its cut serial, and
+/// `act`, the button choosing a folder for it.
 #[derive(Serialize)]
 struct Brought {
     flash: String,
@@ -206,9 +205,9 @@ struct Brought {
     act: String,
 }
 
-/// Import each of `paths`: a backup, or a Kindle's volume or its folder. Answers
-/// what the record gained, in the window's words; nothing comes in where one of
-/// them names a Kindle the folder does not take.
+/// `import` imports each of `paths`, a backup or a Kindle's volume or its folder, answering what
+/// the record gained in the window's words; nothing comes in where one of them names a Kindle the
+/// folder does not take.
 #[tauri::command]
 async fn import(app: AppHandle, open: State<'_, Open>, paths: Vec<String>) -> Answer<Brought> {
     let dir = folder(&app, &open)?;
@@ -255,10 +254,9 @@ async fn import(app: AppHandle, open: State<'_, Open>, paths: Vec<String>) -> An
     })
 }
 
-/// What a sync says: `flash`, what the record gained in the window's words,
-/// empty where it says nothing, and `card`, the Kindle card's line; where the
-/// folder does not take the Kindle, `refused`, and `act`, the button choosing a
-/// folder for it.
+/// `Synced`: what a sync says: `flash`, what the record gained in the window's words, empty where
+/// it says nothing, and `card`, the Kindle card's line; where the folder does not take the Kindle,
+/// `refused`, and `act`, the button choosing a folder for it.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 struct Synced {
     flash: String,
@@ -267,9 +265,8 @@ struct Synced {
     act: String,
 }
 
-/// What a sync of the Kindle `serial` names says where the folder does not take
-/// it: why nothing came in and the button choosing a folder for it, or, `quiet`,
-/// the card's line alone.
+/// `elsewhere`: what a sync of the Kindle `serial` names says where the folder does not take it:
+/// why nothing came in and the button choosing a folder for it, or, `quiet`, the card's line alone.
 fn elsewhere(serial: &str, quiet: bool, w: &screen::Words) -> Synced {
     let (flash, act) = match quiet {
         true => (String::new(), String::new()),
@@ -287,9 +284,9 @@ fn elsewhere(serial: &str, quiet: bool, w: &screen::Words) -> Synced {
     }
 }
 
-/// Sync the Kindle `serial` names off the window's thread, as `import::kindle`
-/// does, `phase` told the card's line as each half starts; `quiet` flashes nothing
-/// where nothing came in. Fails with the card's line naming what stopped it.
+/// `sync_kindle` syncs the Kindle `serial` names off the window's thread, as `import::kindle` does,
+/// `phase` told the card's line as each half starts, failing with the card's line naming what
+/// stopped it; `quiet` flashes nothing where nothing came in.
 #[tauri::command]
 async fn sync_kindle(
     app: AppHandle,
@@ -343,7 +340,7 @@ async fn sync_kindle(
     })
 }
 
-/// What stopped a sync, `err`: `w.in_use` where another app holds the Kindle.
+/// `stopped_by`: what stopped a sync, `err`: `w.in_use` where another app holds the Kindle.
 fn stopped_by(err: &anyhow::Error, w: &screen::Words) -> String {
     match err.chain().any(|e| e.downcast_ref::<InUse>().is_some()) {
         true => w.in_use.to_string(),
@@ -351,7 +348,7 @@ fn stopped_by(err: &anyhow::Error, w: &screen::Words) -> String {
     }
 }
 
-/// What `done` added to the record, in `ws`'s language.
+/// `gained`: what `done` added to the record, in `ws`'s language.
 fn gained(ws: &Workspace, done: &[Imported]) -> String {
     let sittings: usize = done.iter().map(|d| d.sittings).sum();
     let books: usize = done.iter().map(|d| d.books).sum();
@@ -373,7 +370,8 @@ fn gained(ws: &Workspace, done: &[Imported]) -> String {
     }
 }
 
-/// Set `key` in `Workspace::config` to `value`, as the Kindle's settings file spells it.
+/// `set_setting` sets `key` in `Workspace::config` to `value`, as the Kindle's settings file
+/// spells it.
 #[tauri::command]
 fn set_setting(app: AppHandle, open: State<'_, Open>, key: String, value: String) -> Answer<()> {
     let mut ws = Workspace::create(&folder(&app, &open)?).map_err(said)?;
@@ -391,9 +389,9 @@ fn set_setting(app: AppHandle, open: State<'_, Open>, key: String, value: String
     ws.save_config().map_err(said)
 }
 
-/// Show the folder picked in a dialog from here on, the dialog titled for the
-/// Kindle the cut serial `kindle` names where one is given. Answers whether one
-/// was picked.
+/// `choose_folder` shows the folder picked in a dialog from here on, the dialog titled for the
+/// Kindle the cut serial `kindle` names where one is given. `choose_folder` answers whether one was
+/// picked.
 #[tauri::command]
 async fn choose_folder(
     app: AppHandle,
@@ -421,7 +419,7 @@ async fn choose_folder(
     Ok(true)
 }
 
-/// A backup picked in a dialog, `None` where the dialog is cancelled.
+/// `pick_backup`: a backup picked in a dialog, `None` where the dialog is cancelled.
 #[tauri::command]
 async fn pick_backup(app: AppHandle) -> Option<String> {
     app.dialog()
@@ -431,16 +429,16 @@ async fn pick_backup(app: AppHandle) -> Option<String> {
         .map(|p| p.to_string())
 }
 
-/// One highlight's words as the window sets them; `text` `None` gives the
-/// Kindle's own back.
+/// `Correction`: one highlight's words as the window sets them; `text` `None` gives the Kindle's
+/// own back.
 #[derive(Debug, serde::Deserialize)]
 struct Correction {
     id: HighlightId,
     text: Option<String>,
 }
 
-/// Set the words of each highlight `changes` names in the record of the
-/// Kindle whose cut serial is `kindle`, empty for the backups naming none.
+/// `edit_highlight` sets the words of each highlight `changes` names in the record of the Kindle
+/// whose cut serial is `kindle`, empty for the backups naming none.
 #[tauri::command]
 fn edit_highlight(
     app: AppHandle,
@@ -454,8 +452,8 @@ fn edit_highlight(
     edits::correct_words(&ws, &kindle, &changes).map_err(said)
 }
 
-/// Write `text` as a new note of the Kindle whose cut serial is `kindle`, on
-/// `on`. Answers the moment that names it.
+/// `write_note` writes `text` as a new note of the Kindle whose cut serial is `kindle`, on `on`.
+/// `write_note` answers the moment that names it.
 #[tauri::command]
 fn write_note(
     app: AppHandle,
@@ -468,7 +466,7 @@ fn write_note(
     notes::write(&ws, &kindle, &on, &text).map_err(said)
 }
 
-/// Set the words of the note `written` names in the Kindle `kindle`'s notes.
+/// `reword_note` sets the words of the note `written` names in the Kindle `kindle`'s notes.
 #[tauri::command]
 fn reword_note(
     app: AppHandle,
@@ -481,8 +479,8 @@ fn reword_note(
     notes::reword(&ws, &kindle, &written, &text).map_err(said)
 }
 
-/// Set `patch` on each of `books`, in the record of each one's Kindle.
-/// Answers what `undo_metadata` takes back.
+/// `edit_metadata` sets `patch` on each of `books`, in the record of each one's Kindle.
+/// `edit_metadata` answers what `undo_metadata` takes back.
 #[tauri::command]
 fn edit_metadata(
     app: AppHandle,
@@ -494,8 +492,8 @@ fn edit_metadata(
     metadata::edit(&ws, &books, &patch, &now()).map_err(said)
 }
 
-/// Set each book's own patch, each in the record of its Kindle. Answers what
-/// `undo_metadata` takes back.
+/// `edit_metadata_each` sets each book's own patch, each in the record of its Kindle.
+/// `edit_metadata_each` answers what `undo_metadata` takes back.
 #[tauri::command]
 fn edit_metadata_each(
     app: AppHandle,
@@ -508,7 +506,7 @@ fn edit_metadata_each(
     metadata::edit_each(&ws, &each, &now()).map_err(said)
 }
 
-/// Rename `by`'s value to `to` on each of `books`. Answers what
+/// `rename_metadata` renames `by`'s value to `to` on each of `books`, answering what
 /// `undo_metadata` takes back.
 #[tauri::command]
 fn rename_metadata(
@@ -522,7 +520,7 @@ fn rename_metadata(
     metadata::rename(&ws, &books, &by, &to, &now()).map_err(said)
 }
 
-/// Rename the type `from` to `to` on every book holding a tag of it. Answers
+/// `rename_type` renames the type `from` to `to` on every book holding a tag of it, answering
 /// what `undo_metadata` takes back.
 #[tauri::command]
 fn rename_type(
@@ -535,7 +533,7 @@ fn rename_type(
     metadata::rename_type(&ws, &from, &to, &now()).map_err(said)
 }
 
-/// Set `to` in the place of the tag `from` on every book holding it, or take it
+/// `retag_every` sets `to` in the place of the tag `from` on every book holding it, or takes it
 /// off each where `to` is none.
 #[tauri::command]
 fn retag_every(
@@ -548,8 +546,8 @@ fn retag_every(
     metadata::retag_every(&ws, &from, to.as_ref(), &now()).map_err(said)
 }
 
-/// Count `linking`'s names as one value, with every name already linked to any of
-/// them, in every record. Answers what `undo_metadata` takes back.
+/// `link_names` counts `linking`'s names as one value, with every name linked to any of them, in
+/// every record, answering what `undo_metadata` takes back.
 #[tauri::command]
 fn link_names(
     app: AppHandle,
@@ -560,8 +558,8 @@ fn link_names(
     metadata::links::link(&ws, &linking, &now()).map_err(said)
 }
 
-/// Count the names of every link holding one of `linking`'s names apart again, in
-/// every record. Answers what `undo_metadata` takes back.
+/// `unlink_names` counts the names of every link holding one of `linking`'s names apart again, in
+/// every record. `unlink_names` answers what `undo_metadata` takes back.
 #[tauri::command]
 fn unlink_names(
     app: AppHandle,
@@ -572,15 +570,15 @@ fn unlink_names(
     metadata::links::separate(&ws, &linking, &now()).map_err(said)
 }
 
-/// Set back what one `edit_metadata` changed.
+/// `undo_metadata` sets back what one `edit_metadata` changed.
 #[tauri::command]
 fn undo_metadata(app: AppHandle, open: State<'_, Open>, undone: Vec<metadata::Undo>) -> Answer<()> {
     let ws = Workspace::open(&folder(&app, &open)?).map_err(said)?;
     metadata::undo(&ws, &undone, &now()).map_err(said)
 }
 
-/// Delete the note `written` names in the Kindle `kindle`'s notes, once a
-/// dialog is answered yes. Answers whether it went.
+/// `delete_note` deletes the note `written` names in the Kindle `kindle`'s notes, once a dialog is
+/// answered yes. `delete_note` answers whether it went.
 #[tauri::command]
 async fn delete_note(
     app: AppHandle,
@@ -604,15 +602,15 @@ async fn delete_note(
     Ok(true)
 }
 
-/// What a paper book's command says where it wrote nothing: the refusal in
-/// `ws`'s language where `err` is one, else `err` as it stands.
+/// `refused`: what a paper book's command says where it wrote nothing: the refusal in `ws`'s
+/// language where `err` is one, else `err` as it stands.
 fn refused(ws: &Workspace, err: anyhow::Error) -> String {
     let w = screen::Words::of(ws.config.lang());
     screen::refusal(&err, w).map_or_else(|| said(err), String::from)
 }
 
-/// Add `book`, read on paper, to the record of the Kindle `kindle` names, or of
-/// the one Kindle the folder holds where `kindle` is empty. Answers the key its
+/// `add_paper_book` adds `book`, read on paper, to the record of the Kindle `kindle` names, or of
+/// the one Kindle the folder holds where `kindle` is empty. `add_paper_book` answers the key its
 /// page is routed by.
 #[tauri::command]
 async fn add_paper_book(
@@ -625,8 +623,8 @@ async fn add_paper_book(
     paper::add_book(&ws, &kindle, &book).map_err(|err| refused(&ws, err))
 }
 
-/// A picture picked in a dialog, a JPEG, PNG, WebP, GIF or BMP; `None` where
-/// the dialog is cancelled.
+/// `pick_picture`: a picture picked in a dialog, a JPEG, PNG, WebP, GIF or BMP; `None` where the
+/// dialog is cancelled.
 #[tauri::command]
 async fn pick_picture(app: AppHandle, open: State<'_, Open>) -> Answer<Option<String>> {
     let ws = Workspace::open(&folder(&app, &open)?).map_err(said)?;
@@ -639,10 +637,9 @@ async fn pick_picture(app: AppHandle, open: State<'_, Open>) -> Answer<Option<St
         .map(|p| p.to_string()))
 }
 
-/// The picture at `picture` fitted as a paper book's cover is, as JPEG bytes:
-/// what the add form shows once one is chosen or dropped on it, refused as
-/// [`set_paper_cover`] refuses it. Async, as every command fitting a picture
-/// is, so a camera's picture never holds the window still.
+/// `fit_cover`: the picture at `picture` fitted as a paper book's cover is, as JPEG bytes, what the
+/// add form shows once one is chosen or dropped on it, refused as [`set_paper_cover`] refuses it;
+/// `async`, as every command fitting a picture is, a camera's picture never holding the window.
 #[tauri::command]
 async fn fit_cover(
     app: AppHandle,
@@ -655,8 +652,8 @@ async fn fit_cover(
         .map_err(|err| refused(&ws, err))
 }
 
-/// Take the picture at `picture` as the cover of the paper book added at
-/// `added` in the Kindle `kindle`'s record.
+/// `set_paper_cover` takes the picture at `picture` as the cover of the paper book added at `added`
+/// in the Kindle `kindle`'s record.
 #[tauri::command]
 async fn set_paper_cover(
     app: AppHandle,
@@ -669,7 +666,8 @@ async fn set_paper_cover(
     paper::set_cover(&ws, &kindle, &added, Path::new(&picture)).map_err(|err| refused(&ws, err))
 }
 
-/// Take the cover off the paper book added at `added` in the Kindle `kindle`'s record.
+/// `remove_paper_cover` takes the cover off the paper book added at `added` in the Kindle
+/// `kindle`'s record.
 #[tauri::command]
 fn remove_paper_cover(
     app: AppHandle,
@@ -681,7 +679,8 @@ fn remove_paper_cover(
     paper::remove_cover(&ws, &kindle, &added).map_err(|err| refused(&ws, err))
 }
 
-/// Set the pages of the paper book added at `added` in the Kindle `kindle`'s record.
+/// `set_paper_pages` sets the pages of the paper book added at `added` in the Kindle `kindle`'s
+/// record.
 #[tauri::command]
 fn set_paper_pages(
     app: AppHandle,
@@ -694,8 +693,8 @@ fn set_paper_pages(
     paper::set_pages(&ws, &kindle, &added, pages).map_err(|err| refused(&ws, err))
 }
 
-/// Delete the paper book added at `added` in the Kindle `kindle`'s record, its
-/// sittings with it, once a dialog stating them is answered yes. Answers
+/// `delete_paper_book` deletes the paper book added at `added` in the Kindle `kindle`'s record, its
+/// sittings with it, once a dialog stating them is answered yes. `delete_paper_book` answers
 /// whether it went.
 #[tauri::command]
 async fn delete_paper_book(
@@ -716,8 +715,8 @@ async fn delete_paper_book(
     Ok(true)
 }
 
-/// Log `read` in the paper book added at `book`, in the Kindle `kindle`'s
-/// record. Answers the moment that names the sitting.
+/// `log_sitting` logs `read` in the paper book added at `book`, in the Kindle `kindle`'s record,
+/// answering the moment that names the sitting.
 #[tauri::command]
 fn log_sitting(
     app: AppHandle,
@@ -730,7 +729,8 @@ fn log_sitting(
     paper::log(&ws, &kindle, &book, &read).map_err(|err| refused(&ws, err))
 }
 
-/// Set the paper sitting logged at `logged` in the Kindle `kindle`'s record to `read`.
+/// `edit_sitting` sets the paper sitting logged at `logged` in the Kindle `kindle`'s record to
+/// `read`.
 #[tauri::command]
 fn edit_sitting(
     app: AppHandle,
@@ -743,8 +743,8 @@ fn edit_sitting(
     paper::edit(&ws, &kindle, &logged, &read).map_err(|err| refused(&ws, err))
 }
 
-/// Delete the paper sitting logged at `logged` in the Kindle `kindle`'s record,
-/// once a dialog is answered yes. Answers whether it went.
+/// `delete_sitting` deletes the paper sitting logged at `logged` in the Kindle `kindle`'s record,
+/// once a dialog is answered yes. `delete_sitting` answers whether it went.
 #[tauri::command]
 async fn delete_sitting(
     app: AppHandle,
@@ -768,7 +768,47 @@ async fn delete_sitting(
     Ok(true)
 }
 
-/// Show `path` in its folder.
+/// `mark_paper` marks the reading the paper book added at `added` stands in, in the Kindle
+/// `kindle`'s record, finished at whatever page it stands on, or takes the mark off.
+#[tauri::command]
+fn mark_paper(
+    app: AppHandle,
+    open: State<'_, Open>,
+    kindle: String,
+    added: String,
+    finished: bool,
+) -> Answer<()> {
+    let ws = Workspace::open(&folder(&app, &open)?).map_err(said)?;
+    paper::mark(&ws, &kindle, &added, finished).map_err(|err| refused(&ws, err))
+}
+
+/// `restart_paper` sets the finished reading of the paper book added at `added`, in the Kindle
+/// `kindle`'s record, aside, once a dialog is answered yes: the next sitting logged opens a new
+/// one. `restart_paper` answers whether it went.
+#[tauri::command]
+async fn restart_paper(
+    app: AppHandle,
+    open: State<'_, Open>,
+    kindle: String,
+    added: String,
+) -> Answer<bool> {
+    let ws = Workspace::open(&folder(&app, &open)?).map_err(said)?;
+    let lang = ws.config.lang();
+    let (s, w) = (lang.strings(), screen::Words::of(lang));
+    if !ask(
+        &app,
+        s.restart_ask,
+        w.restart_paper_said.to_string(),
+        s.restart,
+        s.cancel,
+    ) {
+        return Ok(false);
+    }
+    paper::restart(&ws, &kindle, &added).map_err(|err| refused(&ws, err))?;
+    Ok(true)
+}
+
+/// `reveal` shows `path` in its folder.
 #[tauri::command]
 fn reveal(app: AppHandle, path: String) -> Answer<()> {
     app.opener()
@@ -776,7 +816,7 @@ fn reveal(app: AppHandle, path: String) -> Answer<()> {
         .map_err(|e| e.to_string())
 }
 
-/// Whether `asked` is answered `yes` in a warning dialog stating `note`.
+/// `ask`: whether `asked` is answered `yes` in a warning dialog stating `note`.
 fn ask(app: &AppHandle, asked: &str, note: String, yes: &str, no: &str) -> bool {
     app.dialog()
         .message(note)
@@ -786,8 +826,8 @@ fn ask(app: &AppHandle, asked: &str, note: String, yes: &str, no: &str) -> bool 
         .blocking_show()
 }
 
-/// Delete the backup at `path`, one of `Workspace::every_backup`, once a
-/// dialog stating what goes is answered yes. Answers whether it went.
+/// `delete_backup` deletes the backup at `path`, one of `Workspace::every_backup`, once a dialog
+/// stating what goes is answered yes. `delete_backup` answers whether it went.
 #[tauri::command]
 async fn delete_backup(app: AppHandle, open: State<'_, Open>, path: String) -> Answer<bool> {
     let ws = Workspace::open(&folder(&app, &open)?).map_err(said)?;
@@ -812,8 +852,8 @@ async fn delete_backup(app: AppHandle, open: State<'_, Open>, path: String) -> A
     Ok(true)
 }
 
-/// Delete every one of `Workspace::every_backup`, once a dialog stating what
-/// goes is answered yes. Answers whether they went.
+/// `delete_backups` deletes every one of `Workspace::every_backup`, once a dialog stating what goes
+/// is answered yes. `delete_backups` answers whether they went.
 #[tauri::command]
 async fn delete_backups(app: AppHandle, open: State<'_, Open>) -> Answer<bool> {
     let ws = Workspace::open(&folder(&app, &open)?).map_err(said)?;
@@ -837,9 +877,9 @@ async fn delete_backups(app: AppHandle, open: State<'_, Open>) -> Answer<bool> {
     Ok(true)
 }
 
-/// Remove everything the app keeps, once a dialog stating what goes is
-/// answered yes: [`Workspace::reset`], then the file naming the folder last
-/// opened. Answers what the window says after, empty where nothing went.
+/// `reset` removes everything the app keeps, once a dialog stating what goes is answered yes:
+/// [`Workspace::reset`], then the file naming the folder last opened. `reset` answers what the
+/// window says after, empty where nothing went.
 #[tauri::command]
 async fn reset(app: AppHandle, open: State<'_, Open>) -> Answer<String> {
     let dir = folder(&app, &open)?;
@@ -870,7 +910,7 @@ async fn reset(app: AppHandle, open: State<'_, Open>) -> Answer<String> {
     Ok(w.reset_done.to_string())
 }
 
-/// Take away the file naming the folder last opened, where one stands.
+/// `forget` takes away the file naming the folder last opened, where one stands.
 fn forget(app: &AppHandle) -> Answer<()> {
     let config = app.path().app_config_dir().map_err(|e| e.to_string())?;
     match std::fs::remove_file(config.join(LAST)) {
@@ -879,7 +919,7 @@ fn forget(app: &AppHandle) -> Answer<()> {
     }
 }
 
-/// Open the window.
+/// `run` opens the window.
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -906,6 +946,8 @@ pub fn run() {
             log_sitting,
             edit_sitting,
             delete_sitting,
+            mark_paper,
+            restart_paper,
             edit_metadata,
             edit_metadata_each,
             rename_metadata,
@@ -957,7 +999,7 @@ mod tests {
 
     #[test]
     fn a_correction_reads_as_the_window_sends_it() {
-        // What `app.js` sends for a note saved and for a row's words given back.
+        // `saved`: what `app.js` sends for a note saved and for a row's words given back.
         let saved: Vec<Correction> = serde_json::from_str(
             r#"[{"id":{"at":"2026-10-07T09:46:44","kind":"note","title":"A Therapeutic Journey","location":42,"start":-1},"text":"letting everyone down?"}]"#,
         )
