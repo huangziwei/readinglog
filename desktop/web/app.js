@@ -511,12 +511,13 @@ function reached(undone) {
   return books.size;
 }
 
-/** `offerUndo` flashes how many books `undone` reaches, with Undo taking it back. */
-function offerUndo(undone) {
+/** `offerUndo` flashes how many books `undone` reaches, with Undo taking it back and running `back`. */
+function offerUndo(undone, back = null) {
   flash(counted(metaWords().changed, reached(undone)), false, {
     label: metaWords().undo,
     run: async () => {
       await call("undo_metadata", { undone });
+      back?.();
       await show();
     },
   });
@@ -823,7 +824,7 @@ function follow(from, to) {
   });
 }
 
-/** `keepType` keeps what `box`, a field of `.types`, asks for, once, and draws again, `then` naming the field focused after, flashing Undo for a type or a tag renamed on every book or an edit reaching other books. */
+/** `keepType` keeps what `box`, a field of `.types`, asks for, once, and draws again, `then` naming the field focused after, flashing Undo for a type or a tag renamed on every book or an edit reaching other books, the route's filters following a rename and its Undo. */
 async function keepType(box, then = null) {
   if ("kept" in box.dataset) return;
   const ask = askOf(box);
@@ -839,11 +840,18 @@ async function keepType(box, then = null) {
     refocus = null;
     return;
   }
-  if (name === "rename_type") follow({ type: args.from }, { type: args.to });
-  if (name === "retag_every") follow(args.from, args.to);
+  let back = null;
+  if (name === "rename_type") {
+    follow({ type: args.from }, { type: args.to });
+    back = () => follow({ type: args.to }, { type: args.from });
+  }
+  if (name === "retag_every") {
+    follow(args.from, args.to);
+    back = () => follow(args.to, args.from);
+  }
   closeMeta();
   await show();
-  if (undone.length && (name !== "edit_metadata" || reached(undone) > 1)) offerUndo(undone);
+  if (undone.length && (name !== "edit_metadata" || reached(undone) > 1)) offerUndo(undone, back);
 }
 
 /** `typeKey`: `Enter` or `Escape` in `box`, a field of `.types`, `Enter` in `.fresh`'s type going on to its tag and in `.more` keeping the focus there for another. */

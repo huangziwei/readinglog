@@ -292,9 +292,9 @@ fn types(cx: &Ctx, values: &Values) -> String {
     out
 }
 
-/// `.types.all`: over Books, each type [`in_use`] with each tag and `not set` lit by `by` or held
-/// among the books `shown`, by how many there and stating it, `pill` linking it into `by` or out
-/// where lit, through `to`; `editing`, every name a field; `.edit` between the two.
+/// `listed`: over Books, each type [`in_use`] with each tag and `not set` lit by `by` or held among
+/// the books `shown`, by how many there and stating it, `pill` linking it into `by` or out where
+/// lit, through `to`; `editing`, those types and tags as fields; `.edit` switching the two.
 pub(super) fn listed(
     cx: &Ctx,
     by: &[By],
@@ -367,18 +367,6 @@ pub(super) fn listed(
         if numbered {
             under.sort_by_key(|tag| tag.parse::<i64>().unwrap_or(0));
         }
-        if editing {
-            let _ = write!(
-                out,
-                "<div class=\"kind\">{}<span class=\"held\">",
-                type_fields(cx, r#type, &spelled)
-            );
-            for tag in under {
-                out.push_str(&tag_fields(cx, r#type, tag, &spelled));
-            }
-            out.push_str("</span></div>");
-            continue;
-        }
         let mut offered: Vec<(&str, bool, String, usize)> = under
             .into_iter()
             .filter_map(|tag| {
@@ -393,6 +381,18 @@ pub(super) fn listed(
         let (lit_unset, unset_link) = pill(r#type, None);
         let unset_n = unset(r#type);
         if offered.is_empty() && !lit_unset && unset_n == 0 {
+            continue;
+        }
+        if editing {
+            let _ = write!(
+                out,
+                "<div class=\"kind\">{}<span class=\"held\">",
+                type_fields(cx, r#type, &spelled)
+            );
+            for (tag, ..) in offered {
+                out.push_str(&tag_fields(cx, r#type, tag, &spelled));
+            }
+            out.push_str("</span></div>");
             continue;
         }
         let _ = write!(
@@ -580,10 +580,9 @@ fn separate(cx: &Ctx, asked: &Linking, class: &str) -> String {
     )
 }
 
-/// `at`'s editor: its title, authors and publisher, each field holding what
-/// `values` states; under a title or authors `cx.metadata` sets, the book's own
-/// words with Revert. A paper book's also holds its pages, its cover and Delete
-/// This Book (`paper::editing`, `paper::deleting`).
+/// `editor`: `at`'s editor: its title, authors and publisher, each field holding what `values`
+/// states, the book's own words with Revert under a title or authors `cx.metadata` sets; a paper
+/// book's adds its pages, its cover and Delete This Book (`paper::editing`, `paper::deleting`).
 fn editor(cx: &Ctx, at: usize, values: &Values) -> String {
     let w = Words::of(cx.lang);
     let book = &cx.stats.books[at];

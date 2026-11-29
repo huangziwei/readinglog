@@ -1562,6 +1562,46 @@ mod tests {
             tags.contains(&pill(true, "Japanese", 1, japanese_off)),
             "{tags}"
         );
+
+        // `tags=edit` sets out as fields the tags the books shown hold, every tag in use where
+        // nothing narrows them.
+        let fields = |route: &str| {
+            let page = render(
+                Some(&shown),
+                &ws,
+                &Route::parse(route),
+                1072.0,
+                Covers::Files,
+                None,
+            );
+            page.main
+                .split("<div class=\"types all editing\">")
+                .nth(1)
+                .and_then(|after| after.split("<a class=\"edit\"").next())
+                .unwrap()
+                .to_string()
+        };
+        let every = fields("/books?tags=edit");
+        for tag in ["Fiction", "Essays", "English", "Japanese", "German"] {
+            assert!(every.contains(&format!("data-tag=\"{tag}\"")), "{every}");
+        }
+        let narrowed = fields(&format!("/books{fiction}&tags=edit"));
+        for tag in ["Fiction", "English", "Japanese"] {
+            assert!(
+                narrowed.contains(&format!("data-tag=\"{tag}\"")),
+                "{narrowed}"
+            );
+        }
+        assert!(
+            !narrowed.contains("data-tag=\"Essays\"") && !narrowed.contains("data-tag=\"German\""),
+            "{narrowed}"
+        );
+        assert!(narrowed.contains("value=\"Form\"") && narrowed.contains("value=\"Language\""));
+        let german = fields("/books?by=tag&type=Language&is=German&tags=edit");
+        assert!(
+            german.contains("data-tag=\"Essays\"") && !german.contains("data-tag=\"Fiction\""),
+            "{german}"
+        );
     }
 
     #[test]
