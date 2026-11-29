@@ -367,8 +367,7 @@ pub struct Shown {
     pub own: Vec<(String, String)>,
     /// `linked`: the values the workspace's `l` rows and its books' metadata make.
     pub linked: crate::metadata::links::Links,
-    /// `paper`: each Kindle's paper books and sittings, its `p` and `q` rows alone in a record,
-    /// by its cut serial: what a paper book's page logs against.
+    /// `paper`: each Kindle's paper books and sittings, its `p` and `q` rows, by its cut serial.
     pub paper: Vec<(String, Record)>,
 }
 
@@ -1629,14 +1628,18 @@ mod tests {
             main.contains("name=\"from_page\" value=\"60\""),
             "the bookmark"
         );
-        // Its times are typed on a 24-hour clock, in the log form and the sitting editor alike.
+        // `data-clock` takes the times on a 24-hour clock, in the log form and the editor alike.
         assert!(!main.contains("type=\"time\""), "{main}");
         assert!(main.contains("placeholder=\"--:--\" data-clock name=\"from\" value=\"\""));
         assert_eq!(main.matches(" data-clock ").count(), 4, "{main}");
         assert!(main.contains("data-from=\"21:00\" data-to=\"22:00\""));
-        assert!(main.contains("pp. 0–60 · 1h"), "{main}");
+        assert!(
+            main.contains("<span class=\"pages\">pp. 0–60</span><span class=\"length\">1h</span>"),
+            "{main}"
+        );
+        assert!(!main.contains("data-act=\"whole\""), "{main}");
         assert!(main.contains("<dd>1.0 ppm</dd>"), "{main}");
-        // The pages, the cover and Delete This Book are in the editor, and no card of their own.
+        // `paperedit` holds the pages and the cover in the editor, `delete-paper` its first button.
         let w = Words::of(Lang::English);
         assert!(!main.contains("paperbook"), "{main}");
         let part = format!(
@@ -1658,8 +1661,8 @@ mod tests {
              <button data-act=\"cancel-meta\">",
             w.delete_paper
         )));
-        // The hero's cover takes a dropped picture into the editor, Remove the Cover under it
-        // once there is one.
+        // `data-cover-drop` on the hero's cover takes a picture into the editor,
+        // `remove-paper-cover` under it once there is one.
         assert!(
             main.contains(
                 "<div class=\"jacket\"><div class=\"cover\" data-cover-drop><div class=\"made\""
@@ -1674,7 +1677,7 @@ mod tests {
         let s = Lang::English.strings();
         assert!(!main.contains(&format!("<dt>{}</dt>", s.on_the_kindle)));
         assert!(!main.contains(&format!("<dt>{}</dt>", s.words)));
-        // A cover set: the editor says so, and Remove the Cover stands under it.
+        // `picture` set as the cover: the editor `data-covered`, `remove-paper-cover` shown.
         let picture = scratch("screen-paper-cover").join("cover.png");
         image::RgbaImage::from_pixel(20, 30, image::Rgba([90, 30, 30, 255]))
             .save(&picture)
@@ -1704,7 +1707,7 @@ mod tests {
             !kindle.contains("data-cover-drop"),
             "a Kindle's cover is its own"
         );
-        // Books: the button beside the search, the one Kindle named in the form, its cover a
+        // `books`: the button beside the search, the one Kindle named in the form, its cover a
         // well taking a picture chosen or dropped.
         let books = draw("/books").main;
         assert!(books.contains("data-act=\"add-paper\""));
@@ -1722,6 +1725,88 @@ mod tests {
         );
         assert!(books.contains("<input type=\"hidden\" name=\"kindle\" value=\"G000K1\">"));
         assert!(books.contains("On Paper"), "the book on the shelf");
+    }
+
+    #[test]
+    fn a_paper_books_sittings_stand_by_month_the_newest_five_shown_and_the_rest_behind_show_all() {
+        let ws = Workspace::create(&scratch("screen-paper-ledger")).unwrap();
+        record_of(
+            vec![book(100, "B1", "A Kindle Book")],
+            vec![sitting("2026-09-01T09:00:00", 100, 600)],
+        )
+        .save(&ws.kindle_dir("G000K1").join(crate::workspace::RECORD))
+        .unwrap();
+        let new = crate::paper::NewBook {
+            title: "Long".into(),
+            author: String::new(),
+            pages: 400,
+            cover: None,
+        };
+        let key = crate::paper::add_book(&ws, "", &new).unwrap();
+        let added = Shown::of(&ws, clock()).unwrap().paper[0].1.paper_books[0]
+            .added
+            .clone();
+        let sat = [
+            ("2026-09-28", "08:00", "08:30", 0, 10),
+            ("2026-09-30", "08:00", "08:30", 10, 20),
+            ("2026-10-01", "08:00", "08:30", 20, 30),
+            ("2026-10-02", "08:00", "08:30", 30, 40),
+            ("2026-10-02", "21:00", "21:30", 40, 50),
+            ("2026-10-03", "08:00", "08:30", 50, 60),
+            ("2026-10-04", "08:00", "08:30", 60, 70),
+        ];
+        for (day, from, to, from_page, to_page) in sat {
+            let read = crate::paper::Read {
+                day: day.into(),
+                from: from.into(),
+                to: to.into(),
+                from_page,
+                to_page,
+            };
+            crate::paper::log(&ws, "", &added, &read).unwrap();
+        }
+        let shown = Shown::of(&ws, clock()).unwrap();
+        let main = render(
+            Some(&shown),
+            &ws,
+            &Route::parse(&format!("/book/{key}")),
+            1072.0,
+            Covers::Files,
+            None,
+        )
+        .main;
+        assert!(
+            main.contains("Sittings<span class=\"count\">7</span>"),
+            "{main}"
+        );
+        assert!(main.contains("data-chart=\"sittings "), "{main}");
+        assert_eq!(main.matches("<div class=\"sitting\" ").count(), 5, "{main}");
+        assert_eq!(
+            main.matches("<div class=\"sitting past\" hidden ").count(),
+            2
+        );
+        assert!(main.contains(
+            "<div class=\"month\"><b>October 2026</b><span class=\"said\">5 sittings · 50 pages · 2h 30m</span></div>"
+        ));
+        assert!(main.contains(
+            "<div class=\"month past\" hidden><b>September 2026</b><span class=\"said\">2 sittings · 20 pages · 1h</span></div>"
+        ));
+        // `Oct 2` stands on the day's newest sitting alone.
+        assert!(
+            main.contains(
+                "<span class=\"day\">Oct 2</span><span class=\"time\">21:00–21:30</span>"
+            )
+        );
+        assert!(main.contains(
+            "<span class=\"day\"></span><span class=\"time\">08:00–08:30</span><span class=\"pages\">pp. 30–40</span>"
+        ));
+        assert!(main.contains(
+            "data-act=\"whole\" data-all=\"Show all 7\" data-top=\"Show latest 5\">Show all 7</button>"
+        ));
+        // `delete-sitting` stands in `sitting-form` alone.
+        assert_eq!(main.matches("data-act=\"delete-sitting\"").count(), 1);
+        let (_, form) = main.split_once("<template id=\"sitting-form\">").unwrap();
+        assert!(form.contains("data-act=\"delete-sitting\""), "{main}");
     }
 
     #[test]

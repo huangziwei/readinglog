@@ -1,6 +1,6 @@
-//! One book: its head; the Kindle's part, the reading picked as the Graphs tab
-//! draws it and its figures as a board; and its journal, its highlights and
-//! notes in either order, narrowed by a search.
+//! [`page`]: one book: its head; the Kindle's part, the reading picked as the Graphs tab draws it
+//! and its figures as a board; and its journal, its highlights and notes in either order,
+//! narrowed by a search.
 
 use std::fmt::Write as _;
 
@@ -19,17 +19,17 @@ use super::{Ctx, Route, Words, esc, key_of, lang};
 use crate::edits::HighlightId;
 use crate::notes::Laid;
 
-/// The journal's column beside the Kindle's part.
+/// `JOURNAL_COLUMN`: the journal's column beside the Kindle's part.
 const JOURNAL_COLUMN: f32 = 640.0;
 
-/// The gap between the Kindle's part and [`JOURNAL_COLUMN`].
+/// `BESIDE_GAP`: the gap between the Kindle's part and [`JOURNAL_COLUMN`].
 const BESIDE_GAP: f32 = 40.0;
 
-/// The narrowest a chart of the Kindle's part is drawn beside the journal.
+/// `BESIDE_CHART`: the narrowest a chart of the Kindle's part is drawn beside the journal.
 const BESIDE_CHART: f32 = 560.0;
 
-/// The width the Kindle's part draws its charts at beside the journal, where
-/// `width`, a whole card's chart, leaves it [`BESIDE_CHART`] at the least.
+/// `beside`: the width the Kindle's part draws its charts at beside the journal, where `width`, a
+/// whole card's chart, leaves it [`BESIDE_CHART`] at the least.
 fn beside(width: f32) -> Option<f32> {
     Some(width - JOURNAL_COLUMN - BESIDE_GAP).filter(|chart| *chart >= BESIDE_CHART)
 }
@@ -119,9 +119,9 @@ pub(super) fn page(cx: &Ctx, at: usize, reading: Option<usize>, way: Way, query:
     out
 }
 
-/// The Kindle's part, its charts `width` wide: every reading as a chip where
-/// there are several, The Days and Where You Sat in one frame on one day axis,
-/// The Clock, and the reading's figures as a board.
+/// `kindles`: the Kindle's part, its charts `width` wide: every reading as a chip where there are
+/// several, The Days and Where You Sat in one frame on one day axis, The Clock, and the reading's
+/// figures as a board.
 fn kindles(
     cx: &Ctx,
     at: usize,
@@ -201,8 +201,8 @@ fn kindles(
     out
 }
 
-/// Every reading the book has been given, each its span and the time it
-/// took, the one `picked` lit and each a link onto its own graphs.
+/// `readings`: every reading the book has been given, each its span and the time it took, the one
+/// `picked` lit and each a link onto its own graphs.
 fn readings(
     cx: &Ctx,
     at: usize,
@@ -237,18 +237,18 @@ fn readings(
     out
 }
 
-/// A section's heading: its `name`, `count` beside it, and `acts` at the
-/// line's other end.
-fn heading(name: &str, count: usize, acts: &str) -> String {
+/// `heading`: a section's heading: its `name`, `count` beside it, and `acts` at the line's other
+/// end.
+pub(super) fn heading(name: &str, count: usize, acts: &str) -> String {
     format!(
         "<h2><span>{}<span class=\"count\">{count}</span></span><span class=\"said\">{acts}</span></h2>",
         esc(name)
     )
 }
 
-/// The book's highlights and notes as its Journal tab lists them through
-/// `journal_view::listing`, newest first or turned over and narrowed by `query`,
-/// under a heading carrying the search, and the field a note is written in.
+/// `journal`: the book's highlights and notes as its Journal tab lists them through
+/// `journal_view::listing`, newest first or turned over and narrowed by `query`, under a heading
+/// carrying the search, and the field a note is written in.
 fn journal(
     cx: &Ctx,
     at: usize,
@@ -301,7 +301,7 @@ fn journal(
     out
 }
 
-/// The book's key and extent as its own Kindle states them.
+/// `own`: the book's key and extent as its own Kindle states them.
 fn own(book: &readinglog_native::stats::BookStat) -> (String, i64) {
     (
         crate::kindles::key_origin(&book.cde_key).1.to_string(),
@@ -309,9 +309,9 @@ fn own(book: &readinglog_native::stats::BookStat) -> (String, i64) {
     )
 }
 
-/// One row of the book at `at`, as the Kindle's highlights row sets it: the
-/// passage behind a rule in `paint::highlight_colour`, the Kindle's note under
-/// it, then the notes written here, each with its day; a note alone, unruled.
+/// `highlight`: one row of the book at `at`, as the Kindle's highlights row sets it: the passage
+/// behind a rule in `paint::highlight_colour`, the Kindle's note under it, then the notes written
+/// here, each with its day; a note alone, unruled.
 pub(super) fn highlight(
     cx: &Ctx,
     at: usize,
@@ -415,9 +415,9 @@ pub(super) fn ordered<'a>(
     (kindles, mine)
 }
 
-/// A note standing as a row of its own, set as a note with no rule: under the
-/// passage it was written on where that passage is gone, its place the
-/// Kindle's label where it has one, and none for a note on the book alone.
+/// `alone`: a note standing as a row of its own, set as a note with no rule: under the passage it
+/// was written on where that passage is gone, its place the Kindle's label where it has one, and
+/// none for a note on the book alone.
 fn alone(cx: &Ctx, at: usize, note: &Highlight, needle: &str) -> String {
     let book = &cx.stats.books[at];
     let w = Words::of(cx.lang);
@@ -474,7 +474,7 @@ fn alone(cx: &Ctx, at: usize, note: &Highlight, needle: &str) -> String {
     out
 }
 
-/// A note written here: its Markdown drawn, each run of `needle` washed in its
+/// `written_note`: a note written here: its Markdown drawn, each run of `needle` washed in its
 /// words, and the Markdown itself in `data-text`, what Edit opens on.
 fn written_note(note: &Highlight, needle: &str) -> String {
     format!(
@@ -505,7 +505,7 @@ fn washed_html(html: &str, needle: &str) -> String {
     out
 }
 
-/// What [`esc`] and the Markdown writer escape, written back as the characters.
+/// `unescaped`: what [`esc`] and the Markdown writer escape, written back as the characters.
 fn unescaped(text: &str) -> String {
     text.replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -542,7 +542,7 @@ pub fn ruled(html: &str) -> String {
     out
 }
 
-/// The day `highlight` was made, as the Kindle's `year_day` states it.
+/// `made`: the day `highlight` was made, as the Kindle's `year_day` states it.
 fn made(cx: &Ctx, highlight: &Highlight) -> String {
     highlight
         .day()

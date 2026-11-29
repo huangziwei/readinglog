@@ -1,20 +1,19 @@
-//! A book read on paper, as the window writes it: Books' button and the form adding one
-//! ([`adding`]); on its own page the form logging a sitting and the sittings logged ([`panel`]),
-//! and in its editor its pages, its cover (on the page's own, [`jacket`]) and the way to delete
-//! it ([`editing`], [`deleting`]). [`refusal`] states why a command wrote nothing.
+//! [`adding`] … [`refusal`]: a book read on paper as the window writes it: Books' button and the
+//! form adding one, its page's [`panel`] of sittings, its editor's pages, cover ([`jacket`]) and
+//! deletion ([`editing`], [`deleting`]), and why a command wrote nothing.
 
 use std::fmt::Write as _;
 
 use readinglog_native::date;
+use readinglog_native::lang::counted;
 use readinglog_native::paper::{PaperSitting, Refusal};
 
 use super::words::Words;
 use super::{Ctx, esc};
 
-/// `adding`: Books' button adding a paper book, and the form it opens, hidden until `app.js` shows
-/// it: its cover, title, authors, pages, and the Kindle whose record it goes into where the folder
-/// holds several. Its language is a tag set on its page, as any book's is. In a folder holding
-/// none, the button says `no_kindle` and opens nothing.
+/// `adding`: Books' button adding a paper book and the form it opens, hidden until `app.js` shows
+/// it: its cover, title, authors, pages, and the Kindle whose record it takes where the folder
+/// holds several; in a folder holding none, the button says `no_kindle` and opens nothing.
 pub(super) fn adding(cx: &Ctx) -> (String, String) {
     let s = cx.s;
     let w = Words::of(cx.lang);
@@ -96,9 +95,7 @@ fn minute(stamp: &str) -> &str {
     stamp.get(11..16).unwrap_or_default()
 }
 
-/// `CLOCK`: a time field: a minute typed as `HH:MM` on a 24-hour clock, as the window tells every
-/// time. `type="time"` would draw it the locale's way, with AM and PM in English. `app.js` reads
-/// what is typed into `HH:MM` and steps it with the arrow keys (`[data-clock]`).
+/// `CLOCK`: a field taking a time as `HH:MM` on a 24-hour clock, `[data-clock]` in `app.js`.
 const CLOCK: &str = "class=\"box\" type=\"text\" inputmode=\"numeric\" maxlength=\"5\" placeholder=\"--:--\" data-clock";
 
 /// `fields`: a sitting's five fields, each holding what `read` states, `day` its day where it states
@@ -141,10 +138,12 @@ fn fields(w: &Words, read: Option<&PaperSitting>, day: &str, from_page: i64, max
     )
 }
 
-/// `panel`: the paper book at `at`'s own part: the form logging a sitting, its from page at the
-/// bookmark, and the sittings logged, newest first, each with Edit and Delete. Its pages, its
-/// cover and the way to delete it are in its editor ([`editing`], [`jacket`], [`deleting`]). Empty
-/// for a Kindle book.
+/// `LATEST`: the sittings a paper book's panel shows until Show all opens the rest.
+const LATEST: usize = 5;
+
+/// `panel`: the paper book at `at`'s own part, its sittings counted on the heading: the form
+/// logging one, its from page at the bookmark, over the [`ledger`]; empty for a Kindle book, its
+/// pages, cover and deletion standing in [`editing`], [`jacket`] and [`deleting`].
 pub(super) fn panel(cx: &Ctx, at: usize) -> String {
     let Some((rows, book)) = cx.paper_of(at) else {
         return String::new();
@@ -155,42 +154,98 @@ pub(super) fn panel(cx: &Ctx, at: usize) -> String {
     let today = date::day_of(&today);
     let read: Vec<&PaperSitting> = rows.paper_sittings_of(&book.added);
     let mut out = format!(
-        "<div class=\"paper\" data-kindle=\"{}\" data-added=\"{}\">\
-         <section><h2>{}</h2><div class=\"card\" data-log>{}\
-         <p class=\"acts\"><button type=\"button\" class=\"save\" data-act=\"log-sitting\">{}</button></p></div></section>",
+        "<div class=\"paper\" data-kindle=\"{}\" data-added=\"{}\"><section>{}\
+         <div class=\"card ledger\" data-chart=\"sittings {}\"><div class=\"entry\" data-log>{}\
+         <button type=\"button\" class=\"save\" data-act=\"log-sitting\">{}</button></div>",
         esc(cx.serial(at)),
         esc(&book.added),
-        esc(w.log_sitting),
+        super::book::heading(s.sittings, read.len(), ""),
+        esc(&book.added),
         fields(w, None, today, rows.bookmark(&book.added), book.pages),
         esc(w.log_do)
     );
-    if !read.is_empty() {
-        let _ = write!(
-            out,
-            "<section><h2>{}<span class=\"said\">{}</span></h2><div class=\"card rows logged\">",
-            esc(s.sittings),
-            read.len()
-        );
-        for sitting in read.iter().rev() {
-            out.push_str(&logged(cx, sitting));
-        }
-        out.push_str("</div></section>");
-    }
+    out.push_str(&ledger(cx, &read));
     let _ = write!(
         out,
-        "<template id=\"sitting-form\"><div class=\"editor\" data-sitting>{}<p class=\"acts\">\
+        "</div></section><template id=\"sitting-form\"><div class=\"editor\" data-sitting>{}<p class=\"acts\">\
+         <button type=\"button\" data-act=\"delete-sitting\">{}</button>\
          <button type=\"button\" data-act=\"cancel-sitting\">{}</button>\
          <button type=\"button\" class=\"save\" data-act=\"save-sitting\">{}</button></p></div></template></div>",
         fields(w, None, today, 0, book.pages),
+        esc(w.delete),
         esc(s.cancel),
         esc(w.save)
     );
     out
 }
 
-/// `editing`: the paper book at `at`'s part of its editor, written with the rest on Save: its pages,
-/// and the cover the hero shows while it is open (`jacket`), `uncovered` being the hero's cover with
-/// none and `data-covered` saying the book has one. Empty for a Kindle book.
+/// `ledger`: `read`, oldest first, laid out newest first, each month's under a line stating its
+/// sittings, pages and time; past the newest [`LATEST`] each row, and each month holding only
+/// those, is `past` and hidden, Show all opening them as it opens a ranked chart.
+fn ledger(cx: &Ctx, read: &[&PaperSitting]) -> String {
+    let s = cx.s;
+    let w = Words::of(cx.lang);
+    let newest: Vec<&PaperSitting> = read.iter().rev().copied().collect();
+    let month_of = |sitting: &PaperSitting| sitting.from.get(..7).unwrap_or_default().to_string();
+    let mut out = String::new();
+    let mut laid = 0;
+    let mut said_day = None;
+    for month in newest.chunk_by(|a, b| month_of(a) == month_of(b)) {
+        let (year, number) = month_of(month[0]).split_once('-').map_or((0, 0), |(y, m)| {
+            (y.parse().unwrap_or(0), m.parse().unwrap_or(0))
+        });
+        let pages: i64 = month.iter().map(|r| r.to_page - r.from_page).sum();
+        let secs: i64 = month
+            .iter()
+            .filter_map(|r| r.span())
+            .map(|(f, t)| t - f)
+            .sum();
+        let said = [
+            counted(s.n_sittings, month.len() as i64),
+            counted(w.n_pages, pages),
+            date::duration(secs, s),
+        ]
+        .join(" · ");
+        let (class, hidden) = hiding(laid >= LATEST);
+        let _ = write!(
+            out,
+            "<div class=\"month{class}\"{hidden}><b>{}</b><span class=\"said\">{}</span></div>",
+            esc(&date::month_name(year, number, s)),
+            esc(&said)
+        );
+        for sitting in month {
+            let day = date::parse_day(date::day_of(&sitting.from));
+            let stated = (said_day != day).then_some(day).flatten();
+            said_day = day;
+            out.push_str(&logged(cx, sitting, stated, laid >= LATEST));
+            laid += 1;
+        }
+    }
+    if read.len() > LATEST {
+        let all = w.show_all.replace("{d}", &read.len().to_string());
+        let _ = write!(
+            out,
+            "<button type=\"button\" class=\"whole\" data-act=\"whole\" data-all=\"{}\" data-top=\"{}\">{}</button>",
+            esc(&all),
+            esc(&w.show_latest.replace("{d}", &LATEST.to_string())),
+            esc(&all)
+        );
+    }
+    out
+}
+
+/// `hiding`: the class and the attribute of a row of the ledger, hidden until Show all where it
+/// stands `past` the newest [`LATEST`].
+fn hiding(past: bool) -> (&'static str, &'static str) {
+    match past {
+        true => (" past", " hidden"),
+        false => ("", ""),
+    }
+}
+
+/// `editing`: the paper book at `at`'s part of its editor, written with the rest on Save: its
+/// pages, and the cover the hero shows while it is open (`jacket`), `uncovered` being the hero's
+/// cover with none and `data-covered` saying the book has one; empty for a Kindle book.
 pub(super) fn editing(cx: &Ctx, at: usize) -> String {
     let Some((_, book)) = cx.paper_of(at) else {
         return String::new();
@@ -242,38 +297,35 @@ pub(super) fn deleting(cx: &Ctx, at: usize) -> String {
     }
 }
 
-/// `logged`: one sitting as its row in the list: its day and minutes, its pages and how long it
-/// ran, Edit and Delete, the fields `app.js` sets its editor to in its data.
-fn logged(cx: &Ctx, sitting: &PaperSitting) -> String {
+/// `logged`: one sitting as its row in the [`ledger`]: `day` where it is that day's newest, its
+/// minutes, its pages, how long it ran and Edit, the fields `app.js` sets its editor to in its
+/// data; hidden until Show all where `past`.
+fn logged(cx: &Ctx, sitting: &PaperSitting, day: Option<i64>, past: bool) -> String {
     let s = cx.s;
     let w = Words::of(cx.lang);
-    let day = date::parse_day(date::day_of(&sitting.from)).map_or_else(
-        || date::day_of(&sitting.from).to_string(),
-        |day| date::year_day(day, s),
-    );
     let secs = sitting.span().map_or(0, |(from, to)| to - from);
     let pages = w
         .pages_span
         .replace("{a}", &sitting.from_page.to_string())
         .replace("{b}", &sitting.to_page.to_string());
+    let (class, hidden) = hiding(past);
     format!(
-        "<div class=\"row\" data-logged=\"{}\" data-day=\"{}\" data-from=\"{}\" data-to=\"{}\" \
-         data-from-page=\"{}\" data-to-page=\"{}\"><span>{} · {}–{}</span><span class=\"what\">{} · {}</span>\
-         <span class=\"acts\"><button type=\"button\" data-act=\"edit-sitting\">{}</button>\
-         <button type=\"button\" data-act=\"delete-sitting\">{}</button></span></div>",
+        "<div class=\"sitting{class}\"{hidden} data-logged=\"{}\" data-day=\"{}\" data-from=\"{}\" \
+         data-to=\"{}\" data-from-page=\"{}\" data-to-page=\"{}\"><span class=\"day\">{}</span>\
+         <span class=\"time\">{}–{}</span><span class=\"pages\">{}</span><span class=\"length\">{}</span>\
+         <button type=\"button\" class=\"edit\" data-act=\"edit-sitting\">{}</button></div>",
         esc(&sitting.logged),
         esc(date::day_of(&sitting.from)),
         esc(minute(&sitting.from)),
         esc(minute(&sitting.to)),
         sitting.from_page,
         sitting.to_page,
-        esc(&day),
+        esc(&day.map(|day| date::short_day(day, s)).unwrap_or_default()),
         esc(minute(&sitting.from)),
         esc(minute(&sitting.to)),
         esc(&pages),
         esc(&date::duration(secs, s)),
-        esc(w.edit),
-        esc(w.delete)
+        esc(w.edit)
     )
 }
 

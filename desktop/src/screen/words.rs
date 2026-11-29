@@ -1,10 +1,9 @@
-//! What the window says that no Kindle screen does, in the Kindle's five
-//! languages.
+//! [`Words`]: what the window says that no Kindle screen does, in the Kindle's five languages.
 
 use readinglog_native::lang::Lang;
 
 pub struct Words {
-    /// The heading over each week's reading, beside the Kindle's `by_month`.
+    /// `by_week`: the heading over each week's reading, beside the Kindle's `by_month`.
     pub by_week: &'static str,
     /// `mode_timeline`, `mode_book`: the chips naming the two [`super::Mode`]s.
     pub mode_timeline: &'static str,
@@ -33,37 +32,36 @@ pub struct Words {
     pub change_folder: &'static str,
     pub added: &'static str,
     pub nothing_new: &'static str,
-    /// What a book from a backup naming no Kindle is said to be from.
+    /// `from_backup`: what a book from a backup naming no Kindle is said to be from.
     pub from_backup: &'static str,
-    /// The button on the Kindle's `reset_row` that asks [`Words::reset_ask`].
+    /// `remove_everything`: the button on the Kindle's `reset_row` that asks [`Words::reset_ask`].
     pub remove_everything: &'static str,
-    /// What Reset asks, `reset_note` under it and `reset_do` its answer.
-    /// `{what}` is the sittings and books, `{folder}` the record's folder,
-    /// `{size}` what it all takes.
+    /// `reset_ask`: what Reset asks, `reset_note` under it and `reset_do` its answer. `{what}` is
+    /// the sittings and books, `{folder}` the record's folder, `{size}` what it all takes.
     pub reset_ask: &'static str,
     pub reset_note: &'static str,
     pub reset_do: &'static str,
     pub reset_done: &'static str,
-    /// The button on each backup, asking the Kindle's `delete_ask` over
-    /// `delete_note`: `{file}` the backup's name, `{size}` its weight.
+    /// `delete`: the button on each backup, asking the Kindle's `delete_ask` over `delete_note`:
+    /// `{file}` the backup's name, `{size}` its weight.
     pub delete: &'static str,
     pub delete_note: &'static str,
-    /// The button under the backups, asking `delete_all_ask` over
-    /// `delete_all_note`: `{n}` the backups, `{size}` their weight.
+    /// `delete_all`: the button under the backups, asking `delete_all_ask` over `delete_all_note`:
+    /// `{n}` the backups, `{size}` their weight.
     pub delete_all: &'static str,
     pub delete_all_ask: &'static str,
     pub delete_all_note: &'static str,
     pub delete_all_do: &'static str,
-    /// The button on each highlight opening its words, and the editor's `save`
-    /// and `revert` beside the Kindle's `cancel`; `revert_tip` is `revert`'s tooltip.
+    /// `edit`: the button on each highlight opening its words, and the editor's `save` and `revert`
+    /// beside the Kindle's `cancel`; `revert_tip` is `revert`'s tooltip.
     pub edit: &'static str,
     pub save: &'static str,
     pub revert: &'static str,
     pub revert_tip: &'static str,
-    /// The field a note is written in, and the button on a highlight adding one.
+    /// `write_note`: the field a note is written in, and the button on a highlight adding one.
     pub write_note: &'static str,
     pub add_note: &'static str,
-    /// What deleting a note asks, `delete_note_said` under it.
+    /// `delete_note_ask`: what deleting a note asks, `delete_note_said` under it.
     pub delete_note_ask: &'static str,
     pub delete_note_said: &'static str,
     /// `title_field` … `tag_field`: the fields the book page and the bulk editor name;
@@ -95,15 +93,14 @@ pub struct Words {
     pub rename: &'static str,
     pub rename_ask: &'static str,
     pub rename_do: &'static str,
-    /// `same_as`: the button counting a value as one with another, `same_as_ask` its
-    /// field's question (`{v}` the value), `same_as_do` its button and `counted_one` what
-    /// it says after; `separate`, the button counting a linked value's names apart,
-    /// `separate_tip` its tooltip and `counted_apart` what it says after; `also`
-    /// (`{names}`), a value's other names in a tooltip.
+    /// `same_as`: the button counting a value as one with another, `same_as_ask` its field's
+    /// question (`{v}` the value), `same_as_do` its button and `counted_one` what it says after.
     pub same_as: &'static str,
     pub same_as_ask: &'static str,
     pub same_as_do: &'static str,
     pub counted_one: &'static str,
+    /// `separate`: the button counting a linked value's names apart, `separate_tip` its tooltip,
+    /// `counted_apart` what it says after; `also` (`{names}`), a value's other names in a tooltip.
     pub separate: &'static str,
     pub separate_tip: &'static str,
     pub counted_apart: &'static str,
@@ -139,9 +136,12 @@ pub struct Words {
     pub publishers_head: &'static str,
     pub counts_each: &'static str,
     pub split_each: &'static str,
-    /// `show_all`, `show_top`: the button under a ranked chart opening its `{d}` bars, and closing them to the first `{d}`.
+    /// `show_all`, `show_top`, `show_latest`: the button under a ranked chart or a paper book's
+    /// sittings opening its `{d}`, and closing the chart to its first `{d}` or the sittings to
+    /// their newest `{d}`.
     pub show_all: &'static str,
     pub show_top: &'static str,
+    pub show_latest: &'static str,
     /// `search_books`: the Books search's hint, naming publishers and tags too.
     pub search_books: &'static str,
     /// `add_paper` … `no_kindle`: Books' button adding a book read on paper, and the form it
@@ -152,10 +152,9 @@ pub struct Words {
     pub pages_field: &'static str,
     pub kindle_field: &'static str,
     pub no_kindle: &'static str,
-    /// `log_sitting` … `log_do`: a paper book's form logging a sitting: its day, the minutes it
+    /// `day_field` … `log_do`: a paper book's form logging a sitting: its day, the minutes it
     /// opened and closed at, the pages it opened and closed on, and its button; `pages_span`
-    /// (`{a}`, `{b}`), a logged sitting's pages.
-    pub log_sitting: &'static str,
+    /// (`{a}`, `{b}`), a logged sitting's pages, and `n_pages`, a month's `{d}` pages.
     pub day_field: &'static str,
     pub from_field: &'static str,
     pub to_field: &'static str,
@@ -163,6 +162,7 @@ pub struct Words {
     pub to_page_field: &'static str,
     pub log_do: &'static str,
     pub pages_span: &'static str,
+    pub n_pages: &'static str,
     /// `delete_paper` … `delete_sitting_said`: deleting a paper book, `{d}` its sittings, and
     /// one sitting, each asked first.
     pub delete_paper: &'static str,
@@ -171,7 +171,7 @@ pub struct Words {
     pub delete_sitting_ask: &'static str,
     pub delete_sitting_said: &'static str,
     /// `refused_untitled` … `refused_gone`: why a paper book or sitting was not written, one for
-    /// each `paper::Refusal`, a book or sitting no longer there `refused_gone`.
+    /// each `paper::Refusal`, a book or sitting gone `refused_gone`.
     pub refused_untitled: &'static str,
     pub refused_no_pages: &'static str,
     pub refused_under_logged: &'static str,
@@ -290,13 +290,13 @@ const ENGLISH: Words = Words {
     split_each: "A book in several languages counts its time evenly under each.",
     show_all: "Show all {d}",
     show_top: "Show top {d}",
+    show_latest: "Show latest {d}",
     search_books: "Search title, author, publisher or tag",
     add_paper: "Add a Paper Book…",
     paper_heading: "A book read on paper",
     pages_field: "Pages",
     kindle_field: "Kindle",
     no_kindle: "Sync a Kindle into this folder first.",
-    log_sitting: "Log a sitting",
     day_field: "Day",
     from_field: "From",
     to_field: "To",
@@ -304,6 +304,7 @@ const ENGLISH: Words = Words {
     to_page_field: "To page",
     log_do: "Log",
     pages_span: "pp. {a}–{b}",
+    n_pages: "{d} page[s]",
     delete_paper: "Delete This Book…",
     delete_paper_ask: "Delete this book?",
     delete_paper_said: "It goes for good with its {d} sitting[s], here and on its Kindle the next \
@@ -426,13 +427,13 @@ const GERMAN: Words = Words {
     split_each: "Ein Titel in mehreren Sprachen zählt seine Zeit zu gleichen Teilen bei jeder.",
     show_all: "Alle {d} anzeigen",
     show_top: "Die ersten {d} anzeigen",
+    show_latest: "Die letzten {d} anzeigen",
     search_books: "Titel, Autor, Verlag oder Tag suchen",
     add_paper: "Papierbuch hinzufügen…",
     paper_heading: "Ein auf Papier gelesenes Buch",
     pages_field: "Seiten",
     kindle_field: "Kindle",
     no_kindle: "Synchronisieren Sie zuerst einen Kindle in diesen Ordner.",
-    log_sitting: "Sitzung eintragen",
     day_field: "Tag",
     from_field: "Von",
     to_field: "Bis",
@@ -440,6 +441,7 @@ const GERMAN: Words = Words {
     to_page_field: "Bis Seite",
     log_do: "Eintragen",
     pages_span: "S. {a}–{b}",
+    n_pages: "{d} Seite[n]",
     delete_paper: "Dieses Buch löschen…",
     delete_paper_ask: "Dieses Buch löschen?",
     delete_paper_said: "Es verschwindet endgültig mit seinen {d} Sitzung[en], hier und auf seinem \
@@ -561,13 +563,13 @@ const JAPANESE: Words = Words {
     split_each: "複数の言語の本は、その時間を各言語に均等に分けて数えます。",
     show_all: "全{d}件を表示",
     show_top: "上位{d}件を表示",
+    show_latest: "最新{d}件を表示",
     search_books: "題名・著者・出版社・タグで検索",
     add_paper: "紙の本を追加…",
     paper_heading: "紙で読んだ本",
     pages_field: "ページ数",
     kindle_field: "Kindle",
     no_kindle: "先に Kindle をこのフォルダに同期してください。",
-    log_sitting: "読書を記録",
     day_field: "日付",
     from_field: "開始",
     to_field: "終了",
@@ -575,6 +577,7 @@ const JAPANESE: Words = Words {
     to_page_field: "終了ページ",
     log_do: "記録",
     pages_span: "{a}–{b}ページ",
+    n_pages: "{d}ページ",
     delete_paper: "この本を削除…",
     delete_paper_ask: "この本を削除しますか？",
     delete_paper_said: "{d}回の記録とともに完全に消えます。Kindle からも、次につないだときに消えます。",
@@ -692,13 +695,13 @@ const SIMPLIFIED: Words = Words {
     split_each: "多语言的书，其时间平均计入每种语言。",
     show_all: "显示全部{d}项",
     show_top: "只显示前{d}项",
+    show_latest: "只显示最近{d}项",
     search_books: "搜索书名、作者、出版社或标签",
     add_paper: "添加纸质书…",
     paper_heading: "读的纸质书",
     pages_field: "页数",
     kindle_field: "Kindle",
     no_kindle: "请先把 Kindle 同步到这个文件夹。",
-    log_sitting: "记录一次阅读",
     day_field: "日期",
     from_field: "开始",
     to_field: "结束",
@@ -706,6 +709,7 @@ const SIMPLIFIED: Words = Words {
     to_page_field: "结束页",
     log_do: "记录",
     pages_span: "第 {a}–{b} 页",
+    n_pages: "{d}页",
     delete_paper: "删除这本书…",
     delete_paper_ask: "删除这本书？",
     delete_paper_said: "它会连同 {d} 次阅读记录被永久删除，下次连接时也会从它的 Kindle 上删除。",
@@ -823,13 +827,13 @@ const TRADITIONAL: Words = Words {
     split_each: "多語言的書，其時間平均計入每種語言。",
     show_all: "顯示全部{d}項",
     show_top: "只顯示前{d}項",
+    show_latest: "只顯示最近{d}項",
     search_books: "搜尋書名、作者、出版社或標籤",
     add_paper: "新增紙本書…",
     paper_heading: "讀的紙本書",
     pages_field: "頁數",
     kindle_field: "Kindle",
     no_kindle: "請先把 Kindle 同步到這個資料夾。",
-    log_sitting: "記錄一次閱讀",
     day_field: "日期",
     from_field: "開始",
     to_field: "結束",
@@ -837,6 +841,7 @@ const TRADITIONAL: Words = Words {
     to_page_field: "結束頁",
     log_do: "記錄",
     pages_span: "第 {a}–{b} 頁",
+    n_pages: "{d}頁",
     delete_paper: "刪除這本書…",
     delete_paper_ask: "刪除這本書？",
     delete_paper_said: "它會連同 {d} 次閱讀記錄被永久刪除，下次連接時也會從它的 Kindle 上刪除。",

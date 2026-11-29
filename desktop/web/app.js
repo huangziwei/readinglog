@@ -445,12 +445,12 @@ document.addEventListener("click", async (event) => {
 // `.types`, the pick lists, the Books selection and its bulk editor, Rename…,
 // and the suggestions.
 
-/** `whole`: the ranked charts shown whole, by their `data-chart`, which `show` opens again on every page drawn. */
+/** `whole`: the ranked charts and the paper books' sittings shown whole, by their `data-chart`, which `show` opens again on every page drawn. */
 const whole = new Set();
 
-/** `chart`'s bars past the first ten shown where `open`, hidden where not, its `[data-act="whole"]` naming what a click does next. */
+/** `openWhole` shows `chart`'s `.past` rows where `open` and hides them where not, its `[data-act="whole"]` naming what a click does next. */
 function openWhole(chart, open) {
-  for (const row of chart.querySelectorAll(".r.past")) row.hidden = !open;
+  for (const row of chart.querySelectorAll(".past")) row.hidden = !open;
   const button = chart.querySelector('[data-act="whole"]');
   if (button) button.textContent = open ? button.dataset.top : button.dataset.all;
 }
@@ -752,8 +752,8 @@ main.addEventListener("keydown", async (event) => {
 });
 
 // `.types`: a book page's tags under every type in use, each opening Books narrowed to it,
-// `.more` adding one; over Books as `.editing`, every tag a field. Each field is kept on
-// `Enter` or `focusout`, a `.name` renaming its type on every book, a tag field its tag.
+// `.more` adding one; over Books as `.editing`, every tag a field kept on `Enter` or
+// `focusout`, a `.name` renaming its type on every book, a tag field its tag.
 
 /** `refocus`: the `data-key` of the field `show` focuses once it has drawn the page. */
 let refocus = null;
@@ -1206,10 +1206,9 @@ document.addEventListener("click", async (event) => {
   }
 });
 
-// `fieldsOf` … `savePaper`: a paper book, added off Books' form, its cover chosen in a
-// dialog or dropped on the form's; on its own page a sitting logged, edited or deleted,
-// its times on a 24-hour clock; and in its editor its pages set, its cover dropped on the
-// hero's or taken off, and the book deleted.
+// `fieldsOf` … `savePaper`: a paper book added off Books' form, its cover chosen or dropped;
+// on its page a sitting logged, edited or deleted, its times on a 24-hour clock; in its
+// editor its pages and cover set, and the book deleted.
 
 /** `fieldsOf`: the value of each named field under `holder`, by its name. */
 function fieldsOf(holder) {
@@ -1248,9 +1247,9 @@ function readOf(holder) {
   };
 }
 
-// A `[data-clock]` field shows what was typed in it as `clockOf` reads it once it is
-// left, and `ArrowUp` and `ArrowDown` step its hour or its minute, whichever the caret
-// stands in, each wrapping round on its own as a time field's do.
+// `[data-clock]` shows what was typed in it as `clockOf` reads it once it is left, and
+// `ArrowUp` and `ArrowDown` step its hour or its minute, whichever the caret stands in,
+// each wrapping round on its own as a time field's do.
 main.addEventListener("change", (event) => {
   const box = event.target.closest("[data-clock]");
   if (box) box.value = clockOf(box.value) ?? box.value;
@@ -1472,7 +1471,7 @@ document.addEventListener("click", async (event) => {
       await stageCover(main.querySelector("[data-paper-edit]"), null);
       break;
     case "delete-paper": {
-      // Delete This Book stands with the editor's buttons, beside its paper part.
+      // `delete-paper` stands with the editor's buttons, beside `[data-paper-edit]`.
       const book = act.closest(".metaedit").querySelector("[data-paper-edit]").dataset;
       if (await call("delete_paper_book", { kindle: book.kindle, added: book.added })) {
         location.hash = "#/books";
@@ -1482,14 +1481,21 @@ document.addEventListener("click", async (event) => {
   }
 });
 
-// `Enter` in a paper book's field presses the button its form saves with.
+// `Enter` in a paper book's field presses the button its form saves with, and `Escape` closes
+// the form `editing` holds, never while `isComposing`.
 main.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" || event.target.tagName !== "INPUT") return;
+  if (event.target.tagName !== "INPUT" || event.isComposing || event.keyCode === 229) return;
   const form = event.target.closest("[data-paper-add], [data-log], [data-sitting]");
-  const save = form?.querySelector(
+  if (!form) return;
+  if (event.key === "Escape" && editing?.contains(form)) {
+    event.preventDefault();
+    closeAny();
+    return;
+  }
+  const save = form.querySelector(
     '[data-act="save-paper"], [data-act="log-sitting"], [data-act="save-sitting"]',
   );
-  if (!save) return;
+  if (event.key !== "Enter" || !save) return;
   event.preventDefault();
   save.click();
 });
@@ -1571,7 +1577,7 @@ main.addEventListener("mouseleave", () => (tip.hidden = true));
 /** `lit`: the cover a drag over the window stands on, lit while it does. */
 let lit = null;
 
-/** `coverAt`: the cover a drop at `position` lands on, a `[data-cover-drop]`, or `null`. On macOS the point is in the view's own points, which are the page's CSS pixels, whatever its `PhysicalPosition` type says. */
+/** `coverAt`: the cover a drop at `position` lands on, a `[data-cover-drop]`, or `null`. `position` stands in the view's own points on macOS, the page's CSS pixels, whatever its `PhysicalPosition` type says. */
 function coverAt(position) {
   if (!position) return null;
   return document.elementFromPoint(position.x, position.y)?.closest("[data-cover-drop]") ?? null;
@@ -1585,8 +1591,8 @@ function light(target) {
   lit = target;
 }
 
-// A drop on a cover sets that cover; anywhere else it is brought in, the veil
-// over the whole window while it drags there.
+// `onDragDropEvent`: a drop on a cover sets that cover, and anywhere else brings the file
+// in, the veil over the whole window while it drags there.
 TAURI.webview.getCurrentWebview().onDragDropEvent((event) => {
   const { type, paths = [], position } = event.payload;
   const dragging = type === "enter" || type === "over";
@@ -1643,7 +1649,7 @@ function tell(serial, line, how = "") {
   if (!drawCard() && card.wrong) flash(line, true);
 }
 
-/** `sync` syncs the Kindle `serial` names as `sync_kindle` does, its card told each half, flashing what came in and drawing again where it says anything; `quiet` says nothing where nothing came in. A Kindle this folder does not take is offered a folder of its own, `quiet` setting the card's line alone. */
+/** `sync` syncs the Kindle `serial` names as `sync_kindle` does, its card told each half, flashing what came in and drawing again where it says anything; `quiet` says nothing where nothing came in. `sync` offers a Kindle this folder does not take a folder of its own, `quiet` setting the card's line alone. */
 async function sync(serial, quiet = false) {
   synced = serial;
   let running = true;

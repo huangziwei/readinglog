@@ -652,7 +652,7 @@ svg text {
   opacity: 1;
   pointer-events: auto;
 }
-/* An `.edit` ending a passage's or a note's words keeps its room unhovered */
+/* `.edit` ending a passage's or a note's words keeps its room unhovered */
 .highlight blockquote > .edit,
 .highlight .note > .edit {
   position: static;
@@ -718,7 +718,8 @@ svg text {
   margin-left: 0;
 }
 .editor [data-act="revert"],
-.editor [data-act="delete-note"] {
+.editor [data-act="delete-note"],
+.editor [data-act="delete-sitting"] {
   margin-right: auto;
 }
 .editor .acts .save {
@@ -960,7 +961,8 @@ section h2 .said .chip {
   margin-top: 48px;
   border-top: 1px solid var(--rule);
 }
-.part > section:first-child {
+.part > section:first-child,
+.part > .paper > section:first-child {
   margin-top: 26px;
 }
 .parts.beside {
@@ -1915,7 +1917,8 @@ section h2 .said .search {
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
   gap: 0 12px;
 }
-/* the add form's pages, alone or beside the Kindle, as wide as a field beside another */
+/* `.paperadd .fields`: the add form's pages, alone or beside the Kindle, as wide as a field
+   beside another */
 .paperadd .fields {
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
 }
@@ -1928,8 +1931,8 @@ select.box {
   background-size: 5px 5px;
   background-repeat: no-repeat;
 }
-/* `.entry`: the add form's `.jacket`, its cover `.well` over the way to take the
-   picture off again, beside the `.named` fields */
+/* `.paperadd .entry`: the add form's `.jacket`, its cover `.well` over the way to take
+   the picture off again, beside the `.named` fields */
 .paperadd .entry {
   display: grid;
   grid-template-columns: 120px minmax(0, 1fr);
@@ -1981,58 +1984,115 @@ select.box {
   outline: 3px dashed var(--accent);
   outline-offset: 4px;
 }
-.paperadd .acts,
-.paper .acts {
+.paperadd .acts {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
   margin: 0;
 }
-.paperadd .acts button,
-.paper .acts button {
+.paperadd .acts button {
   margin-left: 0;
 }
-.paperadd .acts .save,
-.paper .acts .save {
+.paperadd .acts .save {
   background: var(--accent);
   color: #fff;
   box-shadow: none;
 }
-/* `.paper`: a paper book's own part over its charts: the log form, `.logged`
-   sittings, each row opening `#sitting-form` in its place, and the pages */
-.paper > section:first-child {
-  margin-top: 0;
+/* `.ledger`: a paper book's sittings, `.entry` logging one over each `.month`
+   line and its `.sitting` rows, a row's `.open` editor standing in its place */
+.ledger {
+  padding: 16px 20px 6px;
 }
-.logged {
-  padding: 6px 20px;
+.ledger .entry {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
 }
-.logged .row > span:first-child {
+.ledger .entry .fields {
+  flex: 1;
+  min-width: 0;
+}
+.ledger .entry .save {
+  flex: none;
+  height: 36px;
+  margin: 0 0 12px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ledger .month {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 14px 0 6px;
+  border-top: 1px solid var(--rule);
+  font-size: 11px;
+  color: var(--soft);
+}
+.ledger .month b {
+  font-weight: 600;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+.ledger .month .said {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--faint);
+}
+.ledger .sitting {
+  display: grid;
+  grid-template-columns: 80px 96px minmax(0, 1fr) 80px auto;
+  column-gap: 12px;
+  align-items: baseline;
+  padding: 7px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ledger .month + .sitting {
+  border-top: none;
+}
+.ledger .sitting .time,
+.ledger .sitting .pages {
+  color: var(--soft);
+}
+.ledger .sitting .pages,
+.ledger .sitting .length {
+  text-align: right;
+}
+.ledger .sitting .edit {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--soft);
+  font-size: 12px;
+  visibility: hidden;
+}
+.ledger .sitting:hover .edit,
+.ledger .sitting .edit:focus-visible {
+  visibility: visible;
+}
+.ledger .sitting .edit:hover {
   color: var(--ink);
 }
-.logged .row .what {
-  margin-left: auto;
-  color: var(--soft);
-  white-space: nowrap;
-}
-.logged .row .acts button {
-  padding: 3px 10px;
-}
-.logged .row.open {
+.ledger .sitting.open {
   display: block;
+  padding: 12px 0 8px;
 }
-.logged .row.open > :not(.editor) {
+.ledger .sitting.open > :not(.editor) {
   display: none;
 }
-/* `.rows div` sets every div of a row as a row; the editor's own stand as set above */
-.logged .row .editor {
+.ledger .whole {
   display: block;
-  padding: 8px 0;
-  border-bottom: none;
-}
-.logged .row .editor .fields {
-  display: grid;
-  padding: 0;
-  border-bottom: none;
+  width: 100%;
+  margin: 0;
+  padding: 10px 0 8px;
+  border-top: 1px solid var(--rule);
+  text-align: left;
 }
 /* `.paperedit`: a paper book's pages in its editor, and Delete This Book at the left of
    the editor's buttons */
