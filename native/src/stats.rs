@@ -2333,6 +2333,7 @@ pub(crate) mod tests {
             links: Vec::new(),
             paper_books: Vec::new(),
             paper_sittings: Vec::new(),
+            paper_highlights: Vec::new(),
             clock: Clock::default(),
         }
     }

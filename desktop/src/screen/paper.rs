@@ -383,9 +383,9 @@ fn logged(cx: &Ctx, sitting: &PaperSitting, day: Option<i64>, past: bool, closes
     )
 }
 
-/// `refusal`: why a paper book, its cover or a sitting was not written, in the window's words,
-/// where `err` is a `Refusal`, `paper::NoKindle` or `paper::NotAPicture`; `None` for any other
-/// failure.
+/// `refusal`: why a paper book, its cover, a sitting or a highlight was not written, in the
+/// window's words, where `err` is a `Refusal`, `paper::NoKindle` or `paper::NotAPicture`; `None`
+/// for any other failure.
 pub fn refusal(err: &anyhow::Error, w: &Words) -> Option<&'static str> {
     if err.downcast_ref::<crate::paper::NoKindle>().is_some() {
         return Some(w.no_kindle);
@@ -405,6 +405,7 @@ pub fn refusal(err: &anyhow::Error, w: &Words) -> Option<&'static str> {
         Refusal::Overlaps => w.refused_overlaps,
         Refusal::Unread => w.refused_unread,
         Refusal::Unfinished => w.refused_unfinished,
-        Refusal::NoBook | Refusal::NoSitting => w.refused_gone,
+        Refusal::NoWords => w.refused_no_words,
+        Refusal::NoBook | Refusal::NoSitting | Refusal::NoHighlight => w.refused_gone,
     })
 }

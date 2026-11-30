@@ -1,6 +1,6 @@
-//! Notes written on the desktop, each a Markdown document: `w` rows of the
-//! record of the Kindle whose book they are on. [`take_file`] and
-//! [`take_markdown`] read a workspace's `notes.toml` and `posts/` into those rows.
+//! [`write`] … [`remove`] hold notes written on the desktop, each a Markdown document, as `w` rows
+//! of the record of the Kindle whose book they are on; [`take_file`] and [`take_markdown`] read a
+//! workspace's `notes.toml` and `posts/` into those rows.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -35,18 +35,18 @@ pub fn html(markdown: &str) -> String {
     out
 }
 
-/// What a note is written on, as the window names it.
+/// `On`: what a note is written on, as the window names it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum On {
-    /// A passage, by its `HighlightId`.
+    /// `Passage`: a passage, by its `HighlightId`.
     Passage(HighlightId),
-    /// A book alone, by its key and extent as its Kindle states them.
+    /// `Book`: a book alone, by its key and extent as its Kindle states them.
     Book { key: String, extent: i64 },
 }
 
-/// Write `text` as a new note in the record of the Kindle whose cut serial is
-/// `kindle`, on `on`, at the clock's moment. Answers the moment that names it.
+/// `write` writes `text` as a new note in the record of the Kindle whose cut serial is `kindle`, on
+/// `on`, at the clock's moment. `write` answers the moment that names it.
 pub fn write(ws: &Workspace, kindle: &str, on: &On, text: &str) -> Result<String> {
     let mut source = ws.source(kindle)?;
     let note = noted(&source.record, kindle, on, text, &now())?;
@@ -55,8 +55,8 @@ pub fn write(ws: &Workspace, kindle: &str, on: &On, text: &str) -> Result<String
     Ok(written)
 }
 
-/// The note `text` makes on `on` in `record`, the record of the Kindle `kindle`
-/// names, written at `at`.
+/// `noted`: the note `text` makes on `on` in `record`, the record of the Kindle `kindle` names,
+/// written at `at`.
 fn noted(record: &Record, kindle: &str, on: &On, text: &str, at: &str) -> Result<Note> {
     if text.trim().is_empty() {
         return Err(anyhow!("a note holds no words"));
@@ -77,24 +77,31 @@ fn noted(record: &Record, kindle: &str, on: &On, text: &str, at: &str) -> Result
             (book, None)
         }
         On::Passage(id) => {
-            let held = record
-                .highlights
-                .iter()
-                .find(|h| id.names(h))
-                .ok_or_else(|| anyhow!("no highlight at {} in {}", id.at, id.title))?;
-            let book = record
-                .books
-                .iter()
-                .find(|b| held.extent != 0 && b.extent == held.extent)
-                .or_else(|| record.books.iter().find(|b| b.title == held.title))
-                .ok_or_else(|| anyhow!("no book holds the highlight at {}", id.at))?;
+            // `held`: a Kindle's highlight, else a passage typed from a paper book (an `h` row).
+            let (held, book) = match record.highlights.iter().find(|h| id.names(h)) {
+                Some(held) => {
+                    let book = record
+                        .books
+                        .iter()
+                        .find(|b| held.extent != 0 && b.extent == held.extent)
+                        .or_else(|| record.books.iter().find(|b| b.title == held.title))
+                        .ok_or_else(|| anyhow!("no book holds the highlight at {}", id.at))?;
+                    (held.clone(), (book.cde_key.clone(), book.extent))
+                }
+                None => {
+                    let (held, paper) = record
+                        .paper_passage(id)
+                        .ok_or_else(|| anyhow!("no highlight at {} in {}", id.at, id.title))?;
+                    (held, (paper.key(), paper.extent()))
+                }
+            };
             let passage = Passage {
-                id: HighlightId::of(held),
+                id: HighlightId::of(&held),
                 from: held.start,
                 to: held.end,
                 words: held.body.clone(),
             };
-            ((book.cde_key.clone(), book.extent), Some(passage))
+            (book, Some(passage))
         }
     };
     let (key, extent) = book;
@@ -109,21 +116,21 @@ fn noted(record: &Record, kindle: &str, on: &On, text: &str, at: &str) -> Result
     })
 }
 
-/// Set the words of the note written at `written` in the Kindle `kindle`'s record.
+/// `reword` sets the words of the note written at `written` in the Kindle `kindle`'s record.
 pub fn reword(ws: &Workspace, kindle: &str, written: &str, text: &str) -> Result<()> {
     let mut source = ws.source(kindle)?;
     source.record.reword_note(written, text, &now())?;
     keep_written(&source)
 }
 
-/// Delete the note written at `written` in the Kindle `kindle`'s record.
+/// `remove` deletes the note written at `written` in the Kindle `kindle`'s record.
 pub fn remove(ws: &Workspace, kindle: &str, written: &str) -> Result<()> {
     let mut source = ws.source(kindle)?;
     source.record.delete_note(written, &now())?;
     keep_written(&source)
 }
 
-/// One `[[note]]` of `notes.toml`.
+/// `Held`: one `[[note]]` of `notes.toml`.
 #[derive(Debug, Default, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 struct Held {
@@ -135,7 +142,7 @@ struct Held {
     on: Option<HeldPassage>,
 }
 
-/// The passage of one `[[note]]`.
+/// `HeldPassage`: the passage of one `[[note]]`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 struct HeldPassage {
     #[serde(flatten)]
@@ -151,9 +158,9 @@ struct NotesFile {
     rows: Vec<Held>,
 }
 
-/// Read `ws`'s `notes.toml` into the `w` rows of each Kindle's record; the file
-/// goes once each of its notes stands in one, and stays while one names a
-/// record the workspace holds none of.
+/// `take_file` reads `ws`'s `notes.toml` into the `w` rows of each Kindle's record; the file goes
+/// once each of its notes stands in one, and stays while one names a record the workspace holds
+/// none of.
 pub fn take_file(ws: &Workspace) -> Result<()> {
     let path = ws.dir.join(NOTES_FILE);
     let text = match std::fs::read_to_string(&path) {
@@ -201,8 +208,8 @@ pub fn take_file(ws: &Workspace) -> Result<()> {
     }
 }
 
-/// One Markdown file under `posts/`: what its `+++` front matter states, then
-/// its words.
+/// `Markdown`: one Markdown file under `posts/`: what its `+++` front matter states, then its
+/// words.
 #[derive(Debug, PartialEq)]
 struct Markdown {
     title: String,
@@ -221,7 +228,7 @@ struct Front {
 }
 
 impl Markdown {
-    /// The file `text` holds, `None` where it opens on no front matter.
+    /// `of`: the file `text` holds, `None` where it opens on no front matter.
     fn of(text: &str) -> Option<Self> {
         let text = text
             .strip_prefix('\u{feff}')
@@ -247,7 +254,7 @@ impl Markdown {
         })
     }
 
-    /// The note's words: `title` as a `# ` heading over the rest.
+    /// `text`: the note's words: `title` as a `# ` heading over the rest.
     fn text(&self) -> String {
         match self.title.is_empty() {
             true => self.words.clone(),
@@ -256,8 +263,8 @@ impl Markdown {
     }
 }
 
-/// The first book `named` reaches among `sources`, as `SERIAL/KEY`, a bare key,
-/// or `e` and an extent: the source's index, and the book's key and extent.
+/// `book_named`: the first book `named` reaches among `sources`, as `SERIAL/KEY`, a bare key, or
+/// `e` and an extent: the source's index, and the book's key and extent.
 fn book_named(sources: &[Source], named: &str) -> Option<(usize, String, i64)> {
     let (serial, key) = match named.split_once('/') {
         Some((serial, key)) => (Some(serial), key),
@@ -277,9 +284,9 @@ fn book_named(sources: &[Source], named: &str) -> Option<(usize, String, i64)> {
     })
 }
 
-/// Read `ws`'s `posts/` into notes once: each Markdown file a note on the first
-/// book its front matter names, written at noon on its day, the file gone once
-/// the note stands; a file naming no book the workspace holds stays.
+/// `take_markdown` reads `ws`'s `posts/` into notes once: each Markdown file a note on the first
+/// book its front matter names, written at noon on its day, the file gone once the note stands; a
+/// file naming no book the workspace holds stays.
 pub fn take_markdown(ws: &Workspace) -> Result<()> {
     let dir = ws.dir.join(MARKDOWN);
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -338,8 +345,8 @@ mod tests {
 
     const KINDLE: &str = "G003H2-0001";
 
-    /// A workspace holding one Kindle's record: one book at extent 7 and one
-    /// passage at 100..200 in it. Answers it and the record's folder.
+    /// `workspace`: a workspace holding one Kindle's record: one book at extent 7 and one passage
+    /// at 100..200 in it. `workspace` answers it and the record's folder.
     fn workspace(name: &str) -> (Workspace, std::path::PathBuf) {
         let dir = scratch(name);
         let ws = Workspace::create(&dir).unwrap();

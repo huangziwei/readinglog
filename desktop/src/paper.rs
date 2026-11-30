@@ -1,5 +1,5 @@
-//! [`add_book`] … [`restart`] write paper books as `p` and `q` rows of a Kindle's record this
-//! workspace holds, their covers beside the Kindle's own, for that Kindle to take at its next sync;
+//! [`add_book`] … [`delete_highlight`] write paper books as `p`, `q` and `h` rows of a Kindle's
+//! record here, their covers beside the Kindle's own, for that Kindle to take at its next sync;
 //! each refusal a `paper::Refusal`, [`NoKindle`] or [`NotAPicture`] the window words.
 
 use std::path::Path;
@@ -62,6 +62,15 @@ impl Read {
         };
         Some((date::stamp(day, from), date::stamp(closes, to)))
     }
+}
+
+/// `Passage`: a highlight as the window types it: the page it is printed on, as printed, empty
+/// for none, and its words.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Passage {
+    #[serde(default)]
+    pub page: String,
+    pub words: String,
 }
 
 /// `NoKindle`: why a paper book has nowhere to go: the workspace holds no Kindle's record.
@@ -212,7 +221,13 @@ pub fn sittings_in(ws: &Workspace, kindle: &str, added: &str) -> Result<usize> {
     Ok(source(ws, kindle)?.record.paper_sittings_of(added).len())
 }
 
-/// `delete_book` deletes the book added at `added`, its sittings with it.
+/// `journal_in`: how many highlights and notes stand in the Journal of the book added at
+/// `added`, the ones [`delete_book`] takes with it.
+pub fn journal_in(ws: &Workspace, kindle: &str, added: &str) -> Result<usize> {
+    Ok(source(ws, kindle)?.record.paper_journal(added))
+}
+
+/// `delete_book` deletes the book added at `added`, its sittings, highlights and notes with it.
 pub fn delete_book(ws: &Workspace, kindle: &str, added: &str) -> Result<()> {
     let mut source = source(ws, kindle)?;
     source.record.delete_paper_book(added, &now())?;
@@ -267,6 +282,44 @@ pub fn mark(ws: &Workspace, kindle: &str, added: &str, finished: bool) -> Result
 pub fn restart(ws: &Workspace, kindle: &str, added: &str) -> Result<()> {
     let mut source = source(ws, kindle)?;
     source.record.restart_paper(added, &now())?;
+    keep_written(&source)
+}
+
+/// `highlight` holds `passage` as a highlight of the book added at `book`, made at the clock's
+/// moment, and answers the moment that names it.
+pub fn highlight(ws: &Workspace, kindle: &str, book: &str, passage: &Passage) -> Result<String> {
+    let mut source = source(ws, kindle)?;
+    let made = source
+        .record
+        .add_paper_highlight(book, &passage.page, &passage.words, &now())?;
+    keep_written(&source)?;
+    Ok(made)
+}
+
+/// `reword_highlight` sets the highlight made at `made` to `passage`.
+pub fn reword_highlight(ws: &Workspace, kindle: &str, made: &str, passage: &Passage) -> Result<()> {
+    let mut source = source(ws, kindle)?;
+    source
+        .record
+        .edit_paper_highlight(made, &passage.page, &passage.words, &now())?;
+    keep_written(&source)
+}
+
+/// `notes_on`: how many notes stand written on the highlight made at `made`, the ones
+/// [`delete_highlight`] takes with it.
+pub fn notes_on(ws: &Workspace, kindle: &str, made: &str) -> Result<usize> {
+    let source = source(ws, kindle)?;
+    source
+        .record
+        .paper_highlight(made)
+        .ok_or(Refusal::NoHighlight)?;
+    Ok(source.record.notes_on_paper_highlight(made))
+}
+
+/// `delete_highlight` deletes the highlight made at `made`, the notes written on it with it.
+pub fn delete_highlight(ws: &Workspace, kindle: &str, made: &str) -> Result<()> {
+    let mut source = source(ws, kindle)?;
+    source.record.delete_paper_highlight(made, &now())?;
     keep_written(&source)
 }
 
@@ -451,6 +504,73 @@ mod tests {
         assert_eq!(held.paper_books[0].restarted, vec!["2026-09-02T22:40:00"]);
         assert_eq!(held.bookmark(&added), 0);
         assert_eq!(held.sittings.len(), 1, "the Kindle's own rows stand");
+    }
+
+    #[test]
+    fn a_passage_typed_with_its_page_takes_notes_and_goes_with_them() {
+        use crate::notes::{On, write};
+        use readinglog_native::written::HighlightId;
+        let ws = with_kindle("paper-passage");
+        let new = NewBook {
+            title: "Notes at the Back".into(),
+            author: String::new(),
+            pages: 400,
+            cover: None,
+        };
+        add_book(&ws, "", &new).unwrap();
+        let dir = ws.kindle_dir("G000K1").join("record");
+        let added = Record::load(&dir).paper_books[0].added.clone();
+        let typed = |page: &str, words: &str| Passage {
+            page: page.into(),
+            words: words.into(),
+        };
+        let refused = |err: anyhow::Error| err.downcast_ref::<Refusal>().copied();
+        assert_eq!(
+            refused(highlight(&ws, "", &added, &typed("12", " ")).unwrap_err()),
+            Some(Refusal::NoWords)
+        );
+        let made = highlight(&ws, "", &added, &typed(" 211 ", "A passage.")).unwrap();
+        let held = Record::load(&dir);
+        assert_eq!(held.paper_highlights[0].page, "211");
+        let drawn = held.drawn().record;
+        let laid = drawn.highlights.iter().find(|h| h.at == made).unwrap();
+        let book = held.paper_book(&added).unwrap();
+        let on = On::Passage(HighlightId::of(laid));
+        write(&ws, "G000K1", &on, "On the passage").unwrap();
+        write(
+            &ws,
+            "G000K1",
+            &On::Book {
+                key: book.key(),
+                extent: book.extent(),
+            },
+            "On the book",
+        )
+        .unwrap();
+        reword_highlight(&ws, "", &made, &typed("xii", "A passage, reworded.")).unwrap();
+        let held = Record::load(&dir);
+        assert_eq!(notes_on(&ws, "", &made).unwrap(), 1);
+        assert_eq!(journal_in(&ws, "", &added).unwrap(), 3);
+        let stats = readinglog_native::stats::Stats::drawn(
+            &held,
+            date::parse_day("2026-11-30").unwrap(),
+            true,
+            Default::default(),
+            Default::default(),
+        );
+        let at = stats.books.iter().position(|b| b.is_paper()).unwrap();
+        let rows = stats.book_highlights(at);
+        let row = rows.iter().find(|r| r.highlight.at == made).unwrap();
+        assert_eq!(row.highlight.page, "xii");
+        assert_eq!(row.notes.len(), 1, "the note stays under its passage");
+        delete_highlight(&ws, "", &made).unwrap();
+        assert_eq!(journal_in(&ws, "", &added).unwrap(), 1);
+        assert_eq!(
+            refused(notes_on(&ws, "", &made).unwrap_err()),
+            Some(Refusal::NoHighlight)
+        );
+        delete_book(&ws, "", &added).unwrap();
+        assert!(Record::load(&dir).notes.iter().all(|n| n.deleted));
     }
 
     #[test]

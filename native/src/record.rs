@@ -273,6 +273,8 @@ pub struct Record {
     pub paper_books: Vec<crate::paper::PaperBook>,
     /// `paper_sittings`: `q` rows, ascending by when each sitting was logged.
     pub paper_sittings: Vec<crate::paper::PaperSitting>,
+    /// `paper_highlights`: `h` rows, ascending by when each passage was made.
+    pub paper_highlights: Vec<crate::paper::PaperHighlight>,
 }
 
 /// `Pass`: what one pass did.
@@ -410,6 +412,9 @@ impl Record {
                 Some("q") => out
                     .paper_sittings
                     .extend(crate::paper::read_sitting(&mut f)),
+                Some("h") => out
+                    .paper_highlights
+                    .extend(crate::paper::read_highlight(&mut f)),
                 _ => {}
             }
         }
@@ -563,6 +568,9 @@ impl Record {
         }
         for s in &self.paper_sittings {
             crate::paper::write_sitting(&mut out, s);
+        }
+        for h in &self.paper_highlights {
+            crate::paper::write_highlight(&mut out, h);
         }
         close(&mut out);
         out
@@ -1793,6 +1801,7 @@ impl Record {
             // `slot` holds a `b` row, which no paper book is stored as.
             paper_books: Vec::new(),
             paper_sittings: Vec::new(),
+            paper_highlights: Vec::new(),
         }
     }
 
@@ -3331,6 +3340,7 @@ mod tests {
             links: Vec::new(),
             paper_books: Vec::new(),
             paper_sittings: Vec::new(),
+            paper_highlights: Vec::new(),
             cleared: vec![Cleared {
                 extent: 304_517,
                 key: "B00OKPCRLG".into(),
@@ -3391,6 +3401,7 @@ mod tests {
             links: Vec::new(),
             paper_books: Vec::new(),
             paper_sittings: Vec::new(),
+            paper_highlights: Vec::new(),
             cleared: vec![Cleared {
                 extent: 148_207,
                 key: "B00OKPCRLG".into(),
@@ -3797,6 +3808,7 @@ mod tests {
             links: Vec::new(),
             paper_books: Vec::new(),
             paper_sittings: Vec::new(),
+            paper_highlights: Vec::new(),
             clock: Clock::default(),
         };
         record.sittings[0].progress = progress;
@@ -3945,6 +3957,7 @@ mod tests {
             links: Vec::new(),
             paper_books: Vec::new(),
             paper_sittings: Vec::new(),
+            paper_highlights: Vec::new(),
             clock: Clock::default(),
         }
     }

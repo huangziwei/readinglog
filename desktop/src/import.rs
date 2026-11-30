@@ -1,7 +1,6 @@
-//! [`kindle`] and [`backup`] keep what they read under the `backups/` of the Kindle its cut
-//! serial names, its record the latest whole but the `w`, `r` and `d` rows of both; a [`folder`]
-//! or [`backup`] naming no Kindle folds by `backup::restore`; `keep_latest` leaves one in each.
-//! A Kindle the workspace does not take stays out whole, as [`Elsewhere`].
+//! [`kindle`] and [`backup`] keep what they read under the `backups/` of its Kindle's cut serial,
+//! the record the latest whole but both copies' written rows, `keep_latest` leaving one; [`folder`]
+//! and [`backup`] naming no Kindle fold by `backup::restore`; [`Elsewhere`] keeps a Kindle out.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -17,48 +16,48 @@ use readinglog_native::paper;
 use readinglog_native::record::{self, PARTIAL_FILE, Record};
 use readinglog_native::update::archive::{self, Archive, Source};
 
-/// The record's name inside a backup, and in the Kindle's own folder.
+/// `RECORD_NAME`: the record's name inside a backup, and in the Kindle's own folder.
 const RECORD_NAME: &str = "sessions.tsv";
 
-/// The manifest's name inside a backup.
+/// `ABOUT_NAME`: the manifest's name inside a backup.
 const ABOUT_NAME: &str = "about.tsv";
 
-/// The folder the Kindle keeps its cover copies in, inside a backup too.
+/// `PICTURES`: the folder the Kindle keeps its cover copies in, inside a backup too.
 const PICTURES: &str = readinglog_native::covers::COVERS_DIR;
 
-/// The app's own folder on a Kindle, from the volume or storage root.
+/// `APP_DIR`: the app's own folder on a Kindle, from the volume or storage root.
 const APP_DIR: &str = "extensions/readinglog";
 
-/// What one import did.
+/// `Imported`: what one import did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Imported {
-    /// The backup, as kept under a `backups/`.
+    /// `kept`: the backup, as kept under a `backups/`.
     pub kept: PathBuf,
-    /// Whether these bytes were imported before.
+    /// `again`: whether these bytes were imported before.
     pub again: bool,
-    /// What the record the screens draw gained.
+    /// `sittings`: what the record the screens draw gained.
     pub sittings: usize,
     pub books: usize,
     pub highlights: usize,
-    /// What the record beside the backup gained in cover copies.
+    /// `pictures`: what the record beside the backup gained in cover copies.
     pub pictures: usize,
-    /// What the backup states about itself.
+    /// `about`: what the backup states about itself.
     pub about: About,
 }
 
-/// What one sync of a Kindle did: its import, and whether its own
-/// `sessions.tsv` was written.
+/// `Synced`: what one sync of a Kindle did: its import, and whether its own `sessions.tsv` was
+/// written.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Synced {
     pub imported: Imported,
     pub put: bool,
 }
 
-/// Why a Kindle's record stays out of a workspace: the workspace holds another
-/// Kindle, and takes no second one.
+/// `Elsewhere`: why a Kindle's record stays out of a workspace: the workspace holds another Kindle,
+/// and takes no second one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Elsewhere {
-    /// The cut serial of the Kindle kept out.
+    /// `serial`: the cut serial of the Kindle kept out.
     pub serial: String,
 }
 
@@ -81,8 +80,8 @@ fn admit(ws: &Workspace, serial: &str) -> Result<()> {
     }
 }
 
-/// Import the backup at `from`, a `readinglog-*.zip` or `book-*.zip`: under
-/// the Kindle its `about.tsv` names, or where no Kindle is named.
+/// `backup` imports the backup at `from`, a `readinglog-*.zip` or `book-*.zip`: under the Kindle
+/// its `about.tsv` names, or where no Kindle is named.
 pub fn backup(ws: &Workspace, from: &Path) -> Result<Imported> {
     // `backup::peek` refuses a file carrying no record before it is kept.
     backup::peek(from)
@@ -118,12 +117,12 @@ pub fn backup(ws: &Workspace, from: &Path) -> Result<Imported> {
     settle(ws, &group, kept, again, fold)
 }
 
-/// One sync of a Kindle at a time.
+/// `SYNCING`: one sync of a Kindle at a time.
 static SYNCING: Mutex<()> = Mutex::new(());
 
-/// Sync the Kindle `device` names over one session, after any sync running:
-/// import its record and covers under its cut serial, call `putting`, then
-/// [`put_back`] the notes, corrections and metadata the workspace's copy holds.
+/// `kindle` syncs the Kindle `device` names over one session, after any sync running: its record
+/// and covers imported under its cut serial, `putting` called, then [`put_back`] writing the
+/// workspace copy's rows onto it.
 pub fn kindle(ws: &Workspace, device: &DeviceInfo, putting: impl FnOnce()) -> Result<Synced> {
     let serial = backup::cut_serial(&device.serial);
     admit(ws, &serial)?;
@@ -135,10 +134,9 @@ pub fn kindle(ws: &Workspace, device: &DeviceInfo, putting: impl FnOnce()) -> Re
     Ok(Synced { imported, put })
 }
 
-/// Write the workspace copy's `w`, `r`, `d`, `p` and `q` rows for `serial`, and
-/// the workspace's `l` rows, into the Kindle's `sessions.tsv` as [`record_on`]
-/// reads it, every other line as it stands, where a row moves or `record_on`
-/// reads the partial; [`put_covers`] first. Answers whether it wrote.
+/// `put_back` writes the workspace copy's written rows for `serial` and the workspace's `l` rows
+/// into the Kindle's `sessions.tsv` as [`record_on`] reads it, its other lines kept, where a row
+/// moves or it reads the partial, [`put_covers`] first; `put_back` answers whether it wrote.
 fn put_back(ws: &Workspace, serial: &str, transport: &dyn Transport) -> Result<bool> {
     let app = app_folder(transport)?;
     let ours = ws.kindle_dir(serial).join(RECORD);
@@ -161,10 +159,9 @@ fn put_back(ws: &Workspace, serial: &str, transport: &dyn Transport) -> Result<b
     Ok(true)
 }
 
-/// Write onto the Kindle each cover a paper book standing in `written`, the
-/// record in `ours`, names that the Kindle holds none of, ahead of the row that
-/// names it: a name is never given twice, so a name held is that picture.
-/// Answers whether it wrote one.
+/// `put_covers` writes onto the Kindle each cover a paper book standing in `written`, the record in
+/// `ours`, names that the Kindle holds none of, ahead of the row naming it, each name given once
+/// and a name held that picture. `put_covers` answers whether it wrote one.
 fn put_covers(
     ours: &Path,
     written: &Record,
@@ -189,7 +186,7 @@ fn put_covers(
     Ok(put)
 }
 
-/// The folder on `transport` holding the app's record, as `sessions.tsv` or
+/// `app_folder`: the folder on `transport` holding the app's record, as `sessions.tsv` or
 /// `sessions.tsv.partial`: its own, or the root of a folder dropped as one.
 fn app_folder(transport: &dyn Transport) -> Result<TPath> {
     [TPath::parse(APP_DIR), TPath::new()]
@@ -202,9 +199,9 @@ fn app_folder(transport: &dyn Transport) -> Result<TPath> {
         .ok_or_else(|| no_record(transport))
 }
 
-/// The record `app` on `transport` holds, as bytes, and whether `sessions.tsv`
-/// holds them: a `sessions.tsv.partial` beside it where `record::partial_stands`
-/// says it stands for the record, as `Record::load` takes one.
+/// `record_on`: the record `app` on `transport` holds, as bytes, and whether `sessions.tsv` holds
+/// them: a `sessions.tsv.partial` beside it where `record::partial_stands` says it stands for the
+/// record, as `Record::load` takes one.
 fn record_on(transport: &dyn Transport, app: &TPath) -> Result<(Vec<u8>, bool)> {
     let read = |name: &str| -> Result<Option<Vec<u8>>> {
         let at = app.join(name);
@@ -222,7 +219,7 @@ fn record_on(transport: &dyn Transport, app: &TPath) -> Result<(Vec<u8>, bool)> 
     }
 }
 
-/// The error [`app_folder`] and [`record_on`] answer for a Kindle holding no record.
+/// `no_record`: the error [`app_folder`] and [`record_on`] answer for a Kindle holding no record.
 fn no_record(transport: &dyn Transport) -> anyhow::Error {
     anyhow!(
         "{} holds no Reading Log record",
@@ -230,9 +227,9 @@ fn no_record(transport: &dyn Transport) -> anyhow::Error {
     )
 }
 
-/// Import the folder `dir` dropped on the window: a Kindle's volume, or the
-/// app's own folder on one. The volume `plugged` is mounted at is kept under
-/// that Kindle's cut serial; any other folder names no Kindle.
+/// `folder` imports the folder `dir` dropped on the window: a Kindle's volume, or the app's own
+/// folder on one; the volume `plugged` is mounted at is kept under that Kindle's cut serial; any
+/// other folder names no Kindle.
 pub fn folder(ws: &Workspace, dir: &Path, plugged: Option<&DeviceInfo>) -> Result<Imported> {
     let serial = named_by(dir, plugged);
     if let Some(serial) = &serial {
@@ -245,17 +242,17 @@ pub fn folder(ws: &Workspace, dir: &Path, plugged: Option<&DeviceInfo>) -> Resul
     )
 }
 
-/// The cut serial of the Kindle `plugged` names where it is mounted at `dir`, the
-/// one Kindle a dropped folder names.
+/// `named_by`: the cut serial of the Kindle `plugged` names where it is mounted at `dir`, the one
+/// Kindle a dropped folder names.
 pub fn named_by(dir: &Path, plugged: Option<&DeviceInfo>) -> Option<String> {
     plugged
         .filter(|d| d.mass_storage_mount().as_deref() == Some(dir))
         .map(|d| backup::cut_serial(&d.serial))
 }
 
-/// The record and covers `transport` reads, kept in one backup laid out as the
-/// Kindle lays its own and folded: under `serial`'s Kindle, its `about.tsv`
-/// naming it, or where no Kindle is named.
+/// `take`: the record and covers `transport` reads, kept in one backup laid out as the Kindle lays
+/// its own and folded: under `serial`'s Kindle, its `about.tsv` naming it, or where no Kindle is
+/// named.
 fn take(ws: &Workspace, serial: Option<&str>, transport: &dyn Transport) -> Result<Imported> {
     let app = app_folder(transport)?;
     let (bytes, _) = record_on(transport, &app)?;
@@ -301,17 +298,16 @@ fn take(ws: &Workspace, serial: Option<&str>, transport: &dyn Transport) -> Resu
     settle(ws, &group, at, false, fold)
 }
 
-/// How a backup folds into the record beside it.
+/// `Fold`: how a backup folds into the record beside it.
 enum Fold {
     /// `backup::restore`, then [`keep_latest`]: the backups naming no Kindle.
     Restore,
-    /// [`latest`] with the `w`, `r` and `d` rows of both, then [`keep_latest`]: one Kindle's backups.
+    /// [`latest`] with both copies' written rows, then [`keep_latest`]: one Kindle's backups.
     Latest,
 }
 
-/// Fold the backup kept at `kept` into the record under `group`, read and saved
-/// under [`writing`] and saved only where it moved, and count what the record
-/// the screens draw gained.
+/// `settle` folds the backup kept at `kept` into the record under `group`, read and saved under
+/// [`writing`] and saved only where it moved, and counts what the record the screens draw gained.
 fn settle(
     ws: &Workspace,
     group: &Path,
@@ -391,8 +387,8 @@ fn latest(group: &Path, at: &Path) -> Result<(PathBuf, String, Record)> {
     Ok((pick, text, record))
 }
 
-/// The newest whole-record backup under `group` by its name's stamp, `at` among
-/// those sharing it; `at` where `group` holds none.
+/// `newest`: the newest whole-record backup under `group` by its name's stamp, `at` among those
+/// sharing it; `at` where `group` holds none.
 fn newest(group: &Path, at: &Path) -> PathBuf {
     let records: Vec<backup::Backup> = backup::list(group)
         .into_iter()
@@ -406,7 +402,7 @@ fn newest(group: &Path, at: &Path) -> PathBuf {
         .map_or_else(|| at.to_path_buf(), |b| b.path.clone())
 }
 
-/// Remove each backup under `group` but `picked` that `record` holds all of, by
+/// `keep_latest` removes each backup under `group` but `picked` that `record` holds all of, by
 /// `backup::holds`; one holding a row `record` lacks stays.
 fn keep_latest(group: &Path, picked: &Path, record: &Record) {
     for held in backup::list(group) {
@@ -418,7 +414,7 @@ fn keep_latest(group: &Path, picked: &Path, record: &Record) {
     }
 }
 
-/// Write each cover the backup at `at` carries that `dir` does not hold, by its
+/// `take_pictures` writes each cover the backup at `at` carries that `dir` does not hold, by its
 /// name alone, never a path.
 fn take_pictures(dir: &Path, at: &Path) -> Result<()> {
     let mut open = Archive::open(at)?;
@@ -446,7 +442,7 @@ fn take_pictures(dir: &Path, at: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The first backup under `dir` that `same` answers true of.
+/// `held`: the first backup under `dir` that `same` answers true of.
 fn held(dir: &Path, same: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let mut kept: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
@@ -458,7 +454,7 @@ fn held(dir: &Path, same: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     kept.into_iter().find(|at| same(at))
 }
 
-/// The record a backup at `at` carries, as bytes.
+/// `inside`: the record a backup at `at` carries, as bytes.
 fn inside(at: &Path) -> Option<Vec<u8>> {
     let mut open = Archive::open(at).ok()?;
     let entry = open
@@ -482,7 +478,7 @@ fn free(dir: &Path, named: &str) -> PathBuf {
         .unwrap_or(at)
 }
 
-/// How many cover copies the record's folder holds.
+/// `pictures_in`: how many cover copies the record's folder holds.
 fn pictures_in(dir: &Path) -> usize {
     std::fs::read_dir(dir.join(PICTURES))
         .map(|entries| entries.flatten().filter(|e| e.path().is_file()).count())
@@ -495,8 +491,8 @@ mod tests {
     use crate::device::TransportKind;
     use crate::tests::{book, over_mtp, record_of, scratch, sitting};
 
-    /// A Kindle's volume holding `record` and one cover, as the app keeps
-    /// them, and the firmware's version line.
+    /// `kindle_dir`: a Kindle's volume holding `record` and one cover, as the app keeps them, and
+    /// the firmware's version line.
     fn kindle_dir(name: &str, record: &Record) -> PathBuf {
         let root = scratch(name);
         std::fs::create_dir_all(root.join("system")).unwrap();
@@ -516,7 +512,7 @@ mod tests {
         root
     }
 
-    /// The Kindle `serial` names, mounted at `root`.
+    /// `plugged`: the Kindle `serial` names, mounted at `root`.
     fn plugged(root: &Path, serial: &str) -> DeviceInfo {
         DeviceInfo {
             serial: serial.into(),
@@ -528,7 +524,7 @@ mod tests {
         }
     }
 
-    /// A backup as the Kindle writes one, named for `stamp`, its `about.tsv`
+    /// `kindle_backup`: a backup as the Kindle writes one, named for `stamp`, its `about.tsv`
     /// naming `serial` where one is given.
     fn kindle_backup(name: &str, record: &Record, stamp: &str, serial: Option<&str>) -> PathBuf {
         let at = scratch(name).join(backup::name(Kind::Record, stamp, ""));
@@ -551,7 +547,7 @@ mod tests {
         )
     }
 
-    /// Every file under `dir`, by its path, with its bytes.
+    /// `files`: every file under `dir`, by its path, with its bytes.
     fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         let mut out = Vec::new();
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -565,7 +561,7 @@ mod tests {
         out
     }
 
-    /// Whether `err` is [`Elsewhere`] for the Kindle `serial`.
+    /// `kept_out`: whether `err` is [`Elsewhere`] for the Kindle `serial`.
     fn kept_out(err: &anyhow::Error, serial: &str) -> bool {
         err.downcast_ref::<Elsewhere>()
             == Some(&Elsewhere {
@@ -911,13 +907,13 @@ mod tests {
         let on_kindle = root.join(APP_DIR);
         assert_eq!(title(&on_kindle).as_deref(), Some("Retitled"));
         assert_eq!(Record::load(&on_kindle).sittings.len(), 2);
-        // Once more: the Kindle holds the row, nothing to put.
+        // `put`: false once the Kindle holds the row.
         assert!(!kindle(&ws, &plugged(&root, serial), || {}).unwrap().put);
     }
 
-    /// A paper book written here, over mass storage and over MTP: a sync puts its
-    /// rows onto the Kindle, the Kindle's own save keeps them, the next import keeps
-    /// them, and a sitting deleted here stays deleted past the Kindle's older copy.
+    /// `volume` and `mtp`: a paper book, a sitting and a passage written here, a sync putting their
+    /// rows onto the Kindle, its own save and the next import keeping them, and a sitting deleted
+    /// here staying deleted past the Kindle's older copy.
     #[test]
     fn a_paper_book_written_here_goes_onto_the_kindle_and_outlasts_every_import() {
         for over in ["volume", "mtp"] {
@@ -946,12 +942,21 @@ mod tests {
                 to_page: 30,
             };
             let logged = crate::paper::log(&ws, serial, &added, &read).unwrap();
+            let typed = crate::paper::Passage {
+                page: "12".into(),
+                words: "A passage.".into(),
+            };
+            crate::paper::highlight(&ws, serial, &added, &typed).unwrap();
             assert!(kindle(&ws, &device, || {}).unwrap().put, "{over}");
             let app = root.join(APP_DIR);
             let on = Record::load(&app);
             assert_eq!(
-                (on.paper_books.len(), on.paper_sittings.len()),
-                (1, 1),
+                (
+                    on.paper_books.len(),
+                    on.paper_sittings.len(),
+                    on.paper_highlights.len()
+                ),
+                (1, 1, 1),
                 "{over}"
             );
             // `Record::keep`: the Kindle's own pass, a sitting of its own on.
@@ -964,14 +969,14 @@ mod tests {
             let held = Record::load(&ours);
             assert_eq!(held.sittings.len(), 2, "{over}: the Kindle's pass came in");
             assert_eq!(
-                held.paper_sittings.len(),
-                1,
+                (held.paper_sittings.len(), held.paper_highlights.len()),
+                (1, 1),
                 "{over}: and the paper rows stand"
             );
             let drawn = held.drawn().record;
             assert!(drawn.books.iter().any(|b| b.cde_key == key), "{over}");
             crate::paper::delete(&ws, serial, &logged).unwrap();
-            // `older`, the Kindle's copy still holding the sitting live, comes in again.
+            // `older`, the Kindle's copy holding the sitting live, comes in again.
             std::fs::write(Record::file(&app), &older).unwrap();
             assert!(kindle(&ws, &device, || {}).unwrap().put, "{over}");
             assert!(Record::load(&ours).paper_sittings[0].deleted, "{over}");
@@ -979,9 +984,9 @@ mod tests {
         }
     }
 
-    /// A paper book's cover set here, over mass storage and over MTP: a sync puts
-    /// the picture onto the Kindle with the row naming it, the Kindle's own cover
-    /// pass leaves it standing, and the window draws it off its copy here.
+    /// `volume` and `mtp`: a paper book's cover set here, a sync putting the picture onto the
+    /// Kindle with the row naming it, the Kindle's own cover pass leaving it standing, and the
+    /// window drawing it off its copy here.
     #[test]
     fn a_paper_cover_set_here_goes_onto_the_kindle_and_stays_there() {
         for over in ["volume", "mtp"] {
@@ -1010,7 +1015,7 @@ mod tests {
             let named = Path::new(&on.paper_books[0].cover).to_path_buf();
             let file = app.join(PICTURES).join(named.file_name().unwrap());
             assert!(readinglog_native::covers::drawable(&file), "{over}");
-            // `Record::keep_covers_from`: the Kindle's own pass, sweeping what no book of its names.
+            // `Record::keep_covers_from`: the Kindle's own pass sweeps what no book of its names.
             let mut pass = Record::load(&app);
             pass.keep_covers_from(&app, &scratch(&format!("import-cover-{over}-none")));
             assert!(file.exists(), "{over}: the Kindle's sweep spares it");

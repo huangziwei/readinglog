@@ -658,9 +658,9 @@ pub fn render(
     }
 }
 
-/// `editor`: the editors `app.js` opens: a highlight's, its text areas above these buttons and
-/// `revert` only on one in words set here; and a desktop note's, `delete-note` taken away where it
-/// opens on no note.
+/// `editor`: the editors `app.js` opens: a highlight's, `revert` only on words set here; a desktop
+/// note's, `delete-note` taken away on no note; and a paper book's passage's, its words over its
+/// page, `delete-passage` taken away on a new one.
 fn editor(s: &Strings, w: &Words) -> String {
     format!(
         "<template id=\"editor\"><div class=\"editor\"><p class=\"acts\">\
@@ -670,11 +670,23 @@ fn editor(s: &Strings, w: &Words) -> String {
          <template id=\"note-editor\"><div class=\"editor\"><textarea data-part=\"note\"></textarea>\
          <p class=\"acts\"><button data-act=\"delete-note\">{}</button>\
          <button data-act=\"cancel-note\">{}</button>\
-         <button class=\"save\" data-act=\"save-note\">{}</button></p></div></template>",
+         <button class=\"save\" data-act=\"save-note\">{}</button></p></div></template>\
+         <template id=\"passage-editor\"><div class=\"editor\" data-passage>\
+         <textarea data-part=\"passage\" placeholder=\"{}\"></textarea>\
+         <p class=\"acts\"><label class=\"onpage\"><span>{}</span>\
+         <input class=\"box\" data-part=\"page\" autocomplete=\"off\" spellcheck=\"false\"></label>\
+         <button data-act=\"delete-passage\">{}</button>\
+         <button data-act=\"cancel\">{}</button>\
+         <button class=\"save\" data-act=\"save-passage\">{}</button></p></div></template>",
         esc(w.revert_tip),
         esc(w.revert),
         esc(s.cancel),
         esc(w.save),
+        esc(w.delete),
+        esc(s.cancel),
+        esc(w.save),
+        esc(w.type_passage),
+        esc(s.at_page),
         esc(w.delete),
         esc(s.cancel),
         esc(w.save)
@@ -1951,6 +1963,70 @@ mod tests {
     }
 
     #[test]
+    fn a_paper_books_journal_adds_a_highlight_and_a_typed_passage_states_its_page() {
+        let ws = Workspace::create(&scratch("screen-paper-passages")).unwrap();
+        record_of(
+            vec![book(100, "B1", "A Kindle Book")],
+            vec![sitting("2026-09-01T09:00:00", 100, 600)],
+        )
+        .save(&ws.kindle_dir("G000K1").join(crate::workspace::RECORD))
+        .unwrap();
+        let new = crate::paper::NewBook {
+            title: "Notes at the Back".into(),
+            author: String::new(),
+            pages: 400,
+            cover: None,
+        };
+        let key = crate::paper::add_book(&ws, "", &new).unwrap();
+        let added = Shown::of(&ws, clock()).unwrap().paper[0].1.paper_books[0]
+            .added
+            .clone();
+        let page = |route: &str| {
+            let shown = Shown::of(&ws, clock()).unwrap();
+            render(
+                Some(&shown),
+                &ws,
+                &Route::parse(route),
+                1072.0,
+                Covers::Files,
+                None,
+            )
+            .main
+        };
+        let paper = format!("/book/{key}");
+        let chip = format!(
+            "<span class=\"said\"><button type=\"button\" class=\"chip\" data-act=\"add-highlight\" \
+             data-kindle=\"G000K1\" data-added=\"{added}\">Add highlight</button></span>"
+        );
+        let main = page(&paper);
+        assert!(main.contains(&chip), "an empty Journal offers it alone");
+        assert!(
+            main.contains("<template id=\"passage-editor\"><div class=\"editor\" data-passage>")
+        );
+        let typed = crate::paper::Passage {
+            page: "xii".into(),
+            words: "Every map is a list of what its maker feared.".into(),
+        };
+        let made = crate::paper::highlight(&ws, "", &added, &typed).unwrap();
+        let main = page(&paper);
+        assert!(
+            main.contains("data-act=\"add-highlight\"") && main.contains("data-search=\"book\""),
+            "beside the search once the Journal holds a row"
+        );
+        let row = format!(
+            "data-location=\"-1\" data-start=\"-1\" data-made=\"{made}\" data-page=\"xii\">"
+        );
+        assert!(main.contains(&row), "{main}");
+        assert!(main.contains("data-act=\"edit\" data-part=\"paper\""));
+        assert!(main.contains("<span>page xii</span>"));
+        // `journal`: the Journal of every book draws the same row.
+        let journal = page("/journal");
+        assert!(journal.contains(&row) && journal.contains("<span>page xii</span>"));
+        let kindle = page("/book/B1");
+        assert!(!kindle.contains("add-highlight"));
+    }
+
+    #[test]
     fn every_refusal_is_said_in_every_language() {
         use readinglog_native::paper::Refusal;
         let all = [
@@ -1965,6 +2041,10 @@ mod tests {
             Refusal::Overlaps,
             Refusal::NoBook,
             Refusal::NoSitting,
+            Refusal::Unread,
+            Refusal::Unfinished,
+            Refusal::NoWords,
+            Refusal::NoHighlight,
         ];
         for lang in Lang::ALL {
             let w = Words::of(lang);

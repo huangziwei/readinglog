@@ -1,4 +1,4 @@
-/* `#vars` holds the colours, off the palette the colour scheme names. */
+/* `--shade` alone stands in `:root` here, the colours in `#vars` off the scheme's palette. */
 :root {
   --shade: rgba(0, 0, 0, 0.06);
 }
@@ -631,6 +631,11 @@ svg text {
 .highlight .note {
   margin: var(--apart) 0 0;
 }
+/* `blockquote` and `p.note`: plain words, each line break kept */
+.highlight blockquote,
+.highlight p.note {
+  white-space: pre-line;
+}
 .highlight .where {
   display: flex;
   justify-content: space-between;
@@ -682,10 +687,12 @@ svg text {
 .highlight .edit:hover {
   color: var(--ink);
 }
-/* `.open`: the passage, a Kindle's note or a note written here in `.editor`'s
-   text area in its place, `data-open` naming which part a row opened on, the
-   passage's text area set as the passage is */
+/* `.open`: a part in `.editor`'s text area in its place, `data-open` naming the
+   part (`paper` a paper book's passage and its label), the passage's text area
+   set as the passage is */
 .highlight[data-open="passage"] > blockquote,
+.highlight[data-open="paper"] > blockquote,
+.highlight[data-open="paper"] > .where,
 .highlight[data-open="note"] > .note,
 .highlight[data-open="note"] > .where,
 .knote.open > .note,
@@ -740,6 +747,30 @@ svg text {
   background: var(--accent);
   color: #fff;
   box-shadow: none;
+}
+/* `[data-passage]`: a paper book's passage in its editor, `.onpage` its page at
+   the line's start where its row states it, `delete-passage` 6px off the next */
+.editor[data-passage] textarea::placeholder {
+  color: var(--faint);
+}
+.editor[data-passage] .acts {
+  align-items: center;
+}
+.editor .onpage {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--faint);
+}
+.editor .onpage .box {
+  width: 76px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+.editor [data-act="delete-passage"] {
+  margin-right: 6px;
 }
 
 /* `.run`: one book's `.highlights` beside its `.tile`, the `aside` held in view */

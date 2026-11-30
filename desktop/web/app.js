@@ -64,6 +64,9 @@ const WRITING = new Set([
   "remove_paper_cover",
   "mark_paper",
   "restart_paper",
+  "add_paper_highlight",
+  "edit_paper_highlight",
+  "delete_paper_highlight",
 ]);
 
 /** `call`: the command `name`'s answer, `err` flashed and thrown on, and `resync` set going where `WRITING` holds `name`. */
@@ -90,7 +93,7 @@ function settled(run, wait) {
 /** `drawn`: the route and width last drawn. */
 let drawn = { route: null, width: 0 };
 
-/** `editing`: what holds an editor open (a row, a note, the note field holding words, a metadata editor, a `.types` field, the form adding a paper book or a paper sitting being edited), which `show`, its own buttons and Escape close. */
+/** `editing`: what holds an editor open (a row, a note, the note field holding words, a metadata editor, a `.types` field, the form adding a paper book, a paper sitting being edited or a paper book's passage being added), which `show`, its own buttons and Escape close. */
 let editing = null;
 
 /** `drawing`: whether `show` is setting a page in place, its fields losing the focus keeping nothing. */
@@ -193,6 +196,11 @@ function closeAny() {
   if (editing.classList.contains("composer")) {
     editing.querySelector("textarea").value = "";
     editing.querySelector("textarea").blur();
+    editing = null;
+    return;
+  }
+  if (editing.classList.contains("draft")) {
+    editing.remove();
     editing = null;
     return;
   }
@@ -301,8 +309,77 @@ async function keepComposed(composer) {
   await show();
 }
 
+/** `passageEditor`: a copy of `#passage-editor` holding `words` and `page`, its Delete… taken away where `adding`. */
+function passageEditor(words, page, adding) {
+  const editor = template("passage-editor");
+  const box = editor.querySelector("textarea");
+  box.value = words;
+  box.dataset.was = words;
+  box.addEventListener("input", () => fit(box));
+  const field = editor.querySelector('input[data-part="page"]');
+  field.value = page;
+  field.dataset.was = page;
+  if (adding) editor.querySelector('[data-act="delete-passage"]').remove();
+  return editor;
+}
+
+/** `openPassage` opens `row`, a paper book's passage, in `#passage-editor`: its words and page in the fields, the passage and its label hidden. */
+function openPassage(row) {
+  closeAny();
+  const words = row.querySelector(":scope > blockquote");
+  const editor = passageEditor(textOf(words), row.dataset.page ?? "", false);
+  const box = editor.querySelector("textarea");
+  if (words.lang) box.lang = words.lang;
+  row.classList.add("open");
+  row.dataset.open = "paper";
+  words.after(editor);
+  fit(box);
+  box.focus();
+  editing = row;
+}
+
+/** `draftPassage` opens a card heading the Journal's list, `#passage-editor` in it, for a new passage of the paper book `chip` names. */
+function draftPassage(chip) {
+  closeAny();
+  const list = main.querySelector("#journal .highlights");
+  if (!list) return;
+  const card = document.createElement("div");
+  card.className = "highlight draft";
+  card.dataset.kindle = chip.dataset.kindle ?? "";
+  card.dataset.added = chip.dataset.added ?? "";
+  card.append(passageEditor("", "", true));
+  list.prepend(card);
+  card.querySelector("textarea").focus();
+  editing = card;
+}
+
+/** `keepPassage` keeps what `row`'s `#passage-editor` holds: a new passage where `row` is a draft, else the words and page of the one it opened on, blank words asking to delete it. */
+async function keepPassage(row) {
+  const box = row.querySelector(":scope > .editor textarea");
+  const field = row.querySelector(':scope > .editor input[data-part="page"]');
+  if (!box || !field) return;
+  const passage = { page: field.value, words: box.value };
+  const kindle = row.dataset.kindle ?? "";
+  if (row.classList.contains("draft")) {
+    if (passage.words.trim() === "") {
+      closeAny();
+      return;
+    }
+    await call("add_paper_highlight", { kindle, book: row.dataset.added, passage });
+  } else if (passage.words.trim() === "") {
+    if (!(await call("delete_paper_highlight", { kindle, made: row.dataset.made }))) return;
+  } else if (passage.words === box.dataset.was && passage.page === field.dataset.was) {
+    closeAny();
+    return;
+  } else {
+    await call("edit_paper_highlight", { kindle, made: row.dataset.made, passage });
+  }
+  editing = null;
+  await show();
+}
+
 // `Escape` closes what `editing` holds open, and `Enter` with `metaKey` or
-// `ctrlKey` keeps it: the note field's words, a note editor's, or a row's.
+// `ctrlKey` keeps it: the note field's words, a note editor's, a passage's, or a row's.
 main.addEventListener("keydown", (event) => {
   if (event.target.tagName !== "TEXTAREA" || !editing) return;
   const editor = event.target.closest(".editor");
@@ -310,6 +387,7 @@ main.addEventListener("keydown", (event) => {
   else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
     if (editing.classList.contains("composer")) keepComposed(editing).catch(console.error);
     else if (editor?.querySelector('[data-act="save-note"]')) keepNote(editor).catch(console.error);
+    else if (editor?.matches("[data-passage]")) keepPassage(editing).catch(console.error);
     else keep(editing, false).catch(console.error);
   } else return;
   event.preventDefault();
@@ -387,8 +465,23 @@ document.addEventListener("click", async (event) => {
     }
     case "edit":
       if (act.dataset.part === "note") open(act.closest(".knote, .highlight"), "note");
+      else if (act.dataset.part === "paper") openPassage(act.closest(".highlight"));
       else open(act.closest(".highlight"), "passage");
       break;
+    case "add-highlight":
+      draftPassage(act);
+      break;
+    case "save-passage":
+      await keepPassage(act.closest(".highlight"));
+      break;
+    case "delete-passage": {
+      const row = act.closest(".highlight");
+      if (await call("delete_paper_highlight", { kindle: row.dataset.kindle ?? "", made: row.dataset.made })) {
+        editing = null;
+        await show();
+      }
+      break;
+    }
     case "save":
       await keep(editing, false);
       break;
@@ -1506,7 +1599,7 @@ document.addEventListener("click", async (event) => {
 // the form `editing` holds, never while `isComposing`.
 main.addEventListener("keydown", (event) => {
   if (event.target.tagName !== "INPUT" || event.isComposing || event.keyCode === 229) return;
-  const form = event.target.closest("[data-paper-add], [data-log], [data-sitting]");
+  const form = event.target.closest("[data-paper-add], [data-log], [data-sitting], [data-passage]");
   if (!form) return;
   if (event.key === "Escape" && editing?.contains(form)) {
     event.preventDefault();
@@ -1514,7 +1607,7 @@ main.addEventListener("keydown", (event) => {
     return;
   }
   const save = form.querySelector(
-    '[data-act="save-paper"], [data-act="log-sitting"], [data-act="save-sitting"]',
+    '[data-act="save-paper"], [data-act="log-sitting"], [data-act="save-sitting"], [data-act="save-passage"]',
   );
   if (event.key !== "Enter" || !save) return;
   event.preventDefault();

@@ -250,7 +250,7 @@ pub(super) fn heading(name: &str, count: usize, acts: &str) -> String {
 
 /// `journal`: the book's highlights and notes as its Journal tab lists them through
 /// `journal_view::listing`, newest first or turned over and narrowed by `query`, under a heading
-/// carrying the search, and the field a note is written in.
+/// carrying the search and, on a paper book, Add highlight; and the field a note is written in.
 fn journal(
     cx: &Ctx,
     at: usize,
@@ -268,17 +268,27 @@ fn journal(
         way: way.flipped(),
         query: query.to_string(),
     };
-    let acts = match cx.stats.highlights_held(at) {
-        0 => String::new(),
-        _ => format!(
+    let mut acts = match cx.paper_of(at) {
+        Some((_, paper)) => format!(
+            "<button type=\"button\" class=\"chip\" data-act=\"add-highlight\" data-kindle=\"{}\" \
+             data-added=\"{}\">{}</button>",
+            esc(cx.serial(at)),
+            esc(&paper.added),
+            esc(w.add_highlight)
+        ),
+        None => String::new(),
+    };
+    if cx.stats.highlights_held(at) > 0 {
+        let _ = write!(
+            acts,
             "<input class=\"search\" type=\"search\" data-search=\"book\" value=\"{}\" placeholder=\"{}\">\
              <a class=\"chip\" href=\"{}\">{}</a>",
             esc(query),
             esc(s.search_hint_journal),
             flipped.link(),
             way.caret()
-        ),
-    };
+        );
+    }
     let (key, extent) = own(book);
     let mut out = format!(
         "<section id=\"journal\">{}<div class=\"composer\" data-kindle=\"{}\" \
@@ -312,8 +322,8 @@ fn own(book: &readinglog_native::stats::BookStat) -> (String, i64) {
 }
 
 /// `highlight`: one row of the book at `at`, as the Kindle's highlights row sets it: the passage
-/// behind a rule in `paint::highlight_colour`, the Kindle's note under it, then the notes written
-/// here, each with its day; a note alone, unruled.
+/// behind a rule in `paint::highlight_colour`, a paper book's stating `data-made` and `data-page`;
+/// the Kindle's note under it, then the notes written here with their days; a note alone, unruled.
 pub(super) fn highlight(
     cx: &Ctx,
     at: usize,
@@ -341,9 +351,21 @@ pub(super) fn highlight(
             esc(w.edit)
         )
     };
-    // `edit("passage")` ends the passage's words.
+    // `typed`: a paper book's passage, its row stating its moment and page.
+    let (typed, part) = match book.is_paper() {
+        true => (
+            format!(
+                " data-made=\"{}\" data-page=\"{}\"",
+                esc(&highlight.at),
+                esc(&highlight.page)
+            ),
+            "paper",
+        ),
+        false => (String::new(), "passage"),
+    };
+    // `edit(part)` ends the passage's words.
     let mut out = format!(
-        "<div class=\"highlight\" data-kindle=\"{}\"{}{}>\
+        "<div class=\"highlight\" data-kindle=\"{}\"{}{}{typed}>\
          <blockquote style=\"border-color: {}\"{}>{}{}</blockquote>",
         esc(serial),
         named(highlight),
@@ -351,7 +373,7 @@ pub(super) fn highlight(
         hex(paint::highlight_colour(&highlight.colour, true)),
         lang(&book.language, &highlight.body),
         washed(&highlight.body, needle),
-        edit("passage")
+        edit(part)
     );
     // `lang` reads a note's language off its words, which name no book's.
     for note in &kindles {

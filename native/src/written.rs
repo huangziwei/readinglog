@@ -147,9 +147,9 @@ pub struct Drawn {
 }
 
 impl Record {
-    /// `take_written` takes `other`'s notes, corrections, `d` rows, links, paper books and paper
-    /// sittings: each one this record holds none of is added, and of two copies of one the later
-    /// `edited` stands. `take_written` answers whether anything moved.
+    /// `take_written` takes `other`'s notes, corrections, `d` rows, links, paper books, paper
+    /// sittings and paper highlights: each one this record holds none of is added, and of two
+    /// copies of one the later `edited` stands. `take_written` answers whether anything moved.
     pub fn take_written(&mut self, other: &Record) -> bool {
         let mut moved = crate::metadata::take(&mut self.metadata, &other.metadata);
         moved |= crate::metadata::links::take(&mut self.links, &other.links);
@@ -196,8 +196,8 @@ impl Record {
         self.sort_paper();
     }
 
-    /// `drawn`: this record as it is drawn: a copy with each paper book and sitting laid in
-    /// (`Record::lay_paper`), each correction set, and each note laid in at its passage's start,
+    /// `drawn`: this record as it is drawn: a copy with each paper book, sitting and passage laid
+    /// in (`Record::lay_paper`), each correction set, and each note laid in at its passage's start,
     /// else at the range it was written on, and a note alone at none.
     pub fn drawn(&self) -> Drawn {
         let mut record = self.clone();
@@ -297,12 +297,16 @@ impl Record {
     /// `delete_note` deletes the note written at `written`, as of `now`: its row stands with no
     /// words and no passage, drawn nowhere.
     pub fn delete_note(&mut self, written: &str, now: &str) -> Result<()> {
-        let note = self.live_note(written)?;
-        note.text = String::new();
-        note.on = None;
-        note.deleted = true;
-        note.edited = after(&note.edited, now);
+        dropped(self.live_note(written)?, now);
         Ok(())
+    }
+
+    /// `delete_notes` deletes every note standing that `which` picks, as of `now`, as
+    /// [`Record::delete_note`] deletes one.
+    pub(crate) fn delete_notes(&mut self, which: impl Fn(&Note) -> bool, now: &str) {
+        for note in self.notes.iter_mut().filter(|n| !n.deleted && which(n)) {
+            dropped(note, now);
+        }
     }
 
     /// `live_note`: the note written at `written`, where it is not deleted.
@@ -345,6 +349,14 @@ impl Record {
         self.sort_written();
         Ok(())
     }
+}
+
+/// `dropped` sets `note` deleted as of `now`, with no words and no passage.
+fn dropped(note: &mut Note, now: &str) {
+    note.text = String::new();
+    note.on = None;
+    note.deleted = true;
+    note.edited = after(&note.edited, now);
 }
 
 /// `now`, or a second past `held` where `now` is no later: each edit of a row
@@ -541,9 +553,9 @@ pub(crate) fn read_correction<'a>(f: &mut impl Iterator<Item = &'a str>) -> Opti
     })
 }
 
-/// `text`, a record's file, with its `d`, `l`, `w`, `r`, `p`, `q` and closing rows
+/// `text`, a record's file, with its `d`, `l`, `w`, `r`, `p`, `q`, `h` and closing rows
 /// replaced by `written`'s: every other line as `text` holds it, whatever build wrote
-/// it, a `d`, `l`, `p` or `q` row no build here reads among them.
+/// it, a `d`, `l`, `p`, `q` or `h` row no build here reads among them.
 pub fn splice(text: &str, written: &Record) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.lines() {
@@ -551,7 +563,7 @@ pub fn splice(text: &str, written: &Record) -> String {
             Some("w" | "r" | crate::record::END) => true,
             Some("d") => crate::metadata::read_row(line).is_some(),
             Some("l") => crate::metadata::links::read_row(line).is_some(),
-            Some("p" | "q") => crate::paper::owns(line),
+            Some("p" | "q" | "h") => crate::paper::owns(line),
             _ => false,
         };
         if owned {
@@ -577,6 +589,9 @@ pub fn splice(text: &str, written: &Record) -> String {
     }
     for s in &written.paper_sittings {
         crate::paper::write_sitting(&mut out, s);
+    }
+    for h in &written.paper_highlights {
+        crate::paper::write_highlight(&mut out, h);
     }
     crate::record::close(&mut out);
     out

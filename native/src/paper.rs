@@ -1,14 +1,16 @@
-//! `p` and `q` rows: a book read on paper and one sitting in it, both written on the desktop and
-//! carried beside the rows a Kindle derives as `w` rows are; [`Record::lay_paper`] lays them in as
-//! the books and sittings every figure is built from.
+//! `p`, `q` and `h` rows: a book read on paper, one sitting in it and one passage typed from it,
+//! each written on the desktop and carried beside the rows a Kindle derives as `w` rows are;
+//! [`Record::lay_paper`] lays them in as the books, sittings and highlights every screen draws.
 
 use std::cmp::Reverse;
 use std::fmt::Write as _;
 
+use crate::clippings::Kind;
 use crate::date;
+use crate::highlights::{Highlight, State};
 use crate::log::sitting::{Measure, Sitting, Stretch};
 use crate::record::{Book, FINISHED_PERCENT, Record};
-use crate::written::{after, escaped, later, unescaped};
+use crate::written::{HighlightId, after, escaped, later, unescaped};
 
 /// `PAPER_FROM`: where paper books' extents start, past every 32-bit position a Kindle states.
 pub const PAPER_FROM: i64 = 1 << 36;
@@ -19,9 +21,10 @@ pub const KEY_PREFIX: &str = "paper-";
 /// `DAY_SECS`: a day, the longest a `q` row may state.
 pub const DAY_SECS: i64 = 86_400;
 
-/// `BOOK_ROW` and `SITTING_ROW`: the first field of a `p` row and of a `q` row.
+/// `BOOK_ROW`, `SITTING_ROW` and `HIGHLIGHT_ROW`: the first field of a `p`, a `q` and an `h` row.
 const BOOK_ROW: &str = "p";
 const SITTING_ROW: &str = "q";
+const HIGHLIGHT_ROW: &str = "h";
 
 /// `PaperBook`: a `p` row: one book read on paper, named in its record by the moment it was added.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -167,6 +170,44 @@ impl PaperSitting {
     }
 }
 
+/// `PaperHighlight`: an `h` row: one passage typed from a paper book and the page it is printed
+/// on, named in its record by the moment it was added.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PaperHighlight {
+    /// `made`: `YYYY-MM-DDTHH:MM:SS` on the clock that added it, the moment it draws as made.
+    pub made: String,
+    /// `edited`: when it last changed or was deleted: of two copies, the later stands.
+    pub edited: String,
+    /// `deleted`: `true` keeps the row, drawn nowhere.
+    pub deleted: bool,
+    /// `book`: the [`PaperBook::added`] of the book it was typed from.
+    pub book: String,
+    /// `page`: the page as printed, `211` or `xii`; empty for none.
+    pub page: String,
+    /// `words`: the passage, whole.
+    pub words: String,
+}
+
+impl PaperHighlight {
+    /// `as_highlight`: the [`Highlight`] this draws as in `book`: made at [`Self::made`], on
+    /// [`Self::page`], at no location and no position.
+    pub fn as_highlight(&self, book: &PaperBook) -> Highlight {
+        Highlight {
+            extent: book.extent(),
+            title: book.title.clone(),
+            kind: Kind::Highlight,
+            at: self.made.clone(),
+            state: State::Live,
+            start: -1,
+            end: -1,
+            location: -1,
+            page: self.page.clone(),
+            colour: String::new(),
+            body: self.words.clone(),
+        }
+    }
+}
+
 /// `Refusal`: why a paper book or sitting was not written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
@@ -196,6 +237,10 @@ pub enum Refusal {
     Unread,
     /// `Unfinished`: a reading restarted short of finished.
     Unfinished,
+    /// `NoWords`: a highlight given no words.
+    NoWords,
+    /// `NoHighlight`: no paper highlight standing by the name given.
+    NoHighlight,
 }
 
 impl std::fmt::Display for Refusal {
@@ -214,6 +259,8 @@ impl std::fmt::Display for Refusal {
             Self::NoSitting => "no such paper sitting",
             Self::Unread => "a reading is finished once a sitting in it is logged",
             Self::Unfinished => "a reading is restarted once it is finished",
+            Self::NoWords => "a highlight needs its words",
+            Self::NoHighlight => "no such paper highlight",
         })
     }
 }
@@ -429,13 +476,53 @@ pub(crate) fn read_sitting<'a>(f: &mut impl Iterator<Item = &'a str>) -> Option<
     })
 }
 
-/// `owns`: whether `line` is a `p` or `q` row this build reads, which `written::splice` replaces;
-/// any other it keeps as it stands.
+/// `write_highlight`: an `h` row.
+pub(crate) fn write_highlight(out: &mut String, h: &PaperHighlight) {
+    let _ = writeln!(
+        out,
+        "{HIGHLIGHT_ROW}\t{}\t{}\t{}\t{}\t{}\t{}",
+        h.made,
+        h.edited,
+        state(h.deleted),
+        h.book,
+        escaped(&h.page),
+        escaped(&h.words),
+    );
+}
+
+/// `read_highlight`: an `h` row's fields past the first as a [`PaperHighlight`], `None` where it
+/// names no instant it was made at or no book.
+pub(crate) fn read_highlight<'a>(f: &mut impl Iterator<Item = &'a str>) -> Option<PaperHighlight> {
+    let mut next = || f.next().unwrap_or_default();
+    let made = next().trim().to_string();
+    instant(&made)?;
+    let edited = next().trim().to_string();
+    let deleted = next().trim() == "deleted";
+    let book = next().trim().to_string();
+    instant(&book)?;
+    let page = unescaped(next());
+    let words = unescaped(next());
+    Some(PaperHighlight {
+        edited: match edited.is_empty() {
+            true => made.clone(),
+            false => edited,
+        },
+        made,
+        deleted,
+        book,
+        page,
+        words,
+    })
+}
+
+/// `owns`: whether `line` is a `p`, `q` or `h` row this build reads, which `written::splice`
+/// replaces; any other it keeps as it stands.
 pub(crate) fn owns(line: &str) -> bool {
     let mut f = line.split('\t');
     match f.next() {
         Some(BOOK_ROW) => read_book(&mut f).is_some(),
         Some(SITTING_ROW) => read_sitting(&mut f).is_some(),
+        Some(HIGHLIGHT_ROW) => read_highlight(&mut f).is_some(),
         _ => false,
     }
 }
@@ -573,7 +660,7 @@ fn drawn(book: &PaperBook, read: &[&PaperSitting]) -> Option<(Book, Vec<Sitting>
 }
 
 impl Record {
-    /// `take_paper` takes `other`'s `p` and `q` rows as [`Record::take_written`] takes notes,
+    /// `take_paper` takes `other`'s `p`, `q` and `h` rows as [`Record::take_written`] takes notes,
     /// answering whether anything moved.
     pub(crate) fn take_paper(&mut self, other: &Record) -> bool {
         let books = take_rows(
@@ -588,11 +675,17 @@ impl Record {
             |s| s.logged.as_str(),
             |s| s.edited.as_str(),
         );
-        books || sittings
+        let highlights = take_rows(
+            &mut self.paper_highlights,
+            &other.paper_highlights,
+            |h| h.made.as_str(),
+            |h| h.edited.as_str(),
+        );
+        books || sittings || highlights
     }
 
-    /// `sort_paper` orders the `p` and `q` rows by the moment that names each, one row each, the
-    /// later `edited` of two copies standing.
+    /// `sort_paper` orders the `p`, `q` and `h` rows by the moment that names each, one row each,
+    /// the later `edited` of two copies standing.
     pub(crate) fn sort_paper(&mut self) {
         self.paper_books
             .sort_by(|a, b| (&a.added, Reverse(&a.edited)).cmp(&(&b.added, Reverse(&b.edited))));
@@ -600,12 +693,19 @@ impl Record {
         self.paper_sittings
             .sort_by(|a, b| (&a.logged, Reverse(&a.edited)).cmp(&(&b.logged, Reverse(&b.edited))));
         self.paper_sittings.dedup_by(|a, b| a.logged == b.logged);
+        self.paper_highlights
+            .sort_by(|a, b| (&a.made, Reverse(&a.edited)).cmp(&(&b.made, Reverse(&b.edited))));
+        self.paper_highlights.dedup_by(|a, b| a.made == b.made);
     }
 
-    /// `lay_paper` takes the `p` and `q` rows out, and lays each paper book standing in as a
-    /// [`Book`] and each sitting standing in one as its [`Sitting`]s, sorted as a load sorts.
+    /// `lay_paper` takes the `p`, `q` and `h` rows out, and lays each paper book standing in as a
+    /// [`Book`], each sitting standing in one as its [`Sitting`]s and each passage standing in one
+    /// as its [`Highlight`], sorted as a load sorts.
     pub(crate) fn lay_paper(&mut self) {
-        if self.paper_books.is_empty() && self.paper_sittings.is_empty() {
+        let none = self.paper_books.is_empty()
+            && self.paper_sittings.is_empty()
+            && self.paper_highlights.is_empty();
+        if none {
             return;
         }
         let laid: Vec<(Book, Vec<Sitting>)> = self
@@ -614,12 +714,20 @@ impl Record {
             .filter(|b| !b.deleted)
             .filter_map(|b| drawn(b, &self.paper_sittings_of(&b.added)))
             .collect();
+        let passages: Vec<Highlight> = self
+            .paper_highlights
+            .iter()
+            .filter(|h| !h.deleted)
+            .filter_map(|h| Some(h.as_highlight(self.paper_book(&h.book)?)))
+            .collect();
         self.paper_books.clear();
         self.paper_sittings.clear();
+        self.paper_highlights.clear();
         for (book, sittings) in laid {
             self.books.push(book);
             self.sittings.extend(sittings);
         }
+        self.highlights.extend(passages);
         self.sort();
     }
 
@@ -766,9 +874,9 @@ impl Record {
         Ok(())
     }
 
-    /// `set_paper_cover` names a new cover on the book added at `added` as of `now`, its row stating
-    /// where it sits on the Kindle ([`on_the_kindle`]) under the name [`cover_name`] makes of the
-    /// moment the row takes, and answers that name, the file the picture is written to.
+    /// `set_paper_cover` names a new cover on the book added at `added` as of `now`, its row
+    /// stating where it sits on the Kindle ([`on_the_kindle`]) under the name [`cover_name`] makes
+    /// of the moment the row takes, and answers that name, the file the picture is written to.
     pub fn set_paper_cover(&mut self, added: &str, now: &str) -> Result<String, Refusal> {
         let book = self.live_paper_book(added)?;
         let at = after(&book.edited, now);
@@ -787,12 +895,13 @@ impl Record {
         Ok(())
     }
 
-    /// `delete_paper_book` deletes the book added at `added` and every sitting in it, as of `now`:
-    /// their rows stand, drawn nowhere.
+    /// `delete_paper_book` deletes the book added at `added`, every sitting in it, every passage
+    /// typed from it and every note on it, as of `now`: their rows stand, drawn nowhere.
     pub fn delete_paper_book(&mut self, added: &str, now: &str) -> Result<(), Refusal> {
         let book = self.live_paper_book(added)?;
         book.deleted = true;
         book.edited = after(&book.edited, now);
+        let drawn = book.as_book();
         for s in self
             .paper_sittings
             .iter_mut()
@@ -801,6 +910,130 @@ impl Record {
             s.deleted = true;
             s.edited = after(&s.edited, now);
         }
+        for h in self
+            .paper_highlights
+            .iter_mut()
+            .filter(|h| !h.deleted && h.book == added)
+        {
+            h.deleted = true;
+            h.edited = after(&h.edited, now);
+        }
+        self.delete_notes(|n| n.names(&drawn), now);
+        Ok(())
+    }
+
+    /// `paper_journal`: how many passages typed from the book added at `added`, and notes on it,
+    /// stand.
+    pub fn paper_journal(&self, added: &str) -> usize {
+        let Some(book) = self.paper_book(added) else {
+            return 0;
+        };
+        let drawn = book.as_book();
+        let passages = self
+            .paper_highlights
+            .iter()
+            .filter(|h| !h.deleted && h.book == added)
+            .count();
+        passages
+            + self
+                .notes
+                .iter()
+                .filter(|n| !n.deleted && n.names(&drawn))
+                .count()
+    }
+
+    /// `paper_highlight`: the passage standing that was made at `made`, in a paper book standing.
+    pub fn paper_highlight(&self, made: &str) -> Option<&PaperHighlight> {
+        self.paper_highlights
+            .iter()
+            .find(|h| !h.deleted && h.made == made && self.paper_book(&h.book).is_some())
+    }
+
+    /// `paper_passage`: the passage standing that `id` names, as the [`Highlight`] it draws as, and
+    /// the book it was typed from.
+    pub fn paper_passage(&self, id: &HighlightId) -> Option<(Highlight, &PaperBook)> {
+        let passage = self.paper_highlight(&id.at)?;
+        let book = self.paper_book(&passage.book)?;
+        let drawn = passage.as_highlight(book);
+        id.names(&drawn).then_some((drawn, book))
+    }
+
+    /// `notes_on_paper_highlight`: how many notes standing are written on the passage made at
+    /// `made`.
+    pub fn notes_on_paper_highlight(&self, made: &str) -> usize {
+        let Some(id) = self.paper_highlight_id(made) else {
+            return 0;
+        };
+        self.notes
+            .iter()
+            .filter(|n| !n.deleted && n.on.as_ref().is_some_and(|on| on.id == id))
+            .count()
+    }
+
+    /// `paper_highlight_id`: the identity the passage made at `made` draws under.
+    fn paper_highlight_id(&self, made: &str) -> Option<HighlightId> {
+        let passage = self.paper_highlight(made)?;
+        let book = self.paper_book(&passage.book)?;
+        Some(HighlightId::of(&passage.as_highlight(book)))
+    }
+
+    /// `add_paper_highlight` holds `words`, a passage of the book added at `book` printed on
+    /// `page`, made at `now`, moved a second on while another passage holds the same moment.
+    /// `add_paper_highlight` answers the moment that names it.
+    pub fn add_paper_highlight(
+        &mut self,
+        book: &str,
+        page: &str,
+        words: &str,
+        now: &str,
+    ) -> Result<String, Refusal> {
+        self.paper_book(book).ok_or(Refusal::NoBook)?;
+        if words.trim().is_empty() {
+            return Err(Refusal::NoWords);
+        }
+        instant(now).ok_or(Refusal::NotAnInstant)?;
+        let mut made = now.to_string();
+        while self.paper_highlights.iter().any(|h| h.made == made) {
+            made = later(&made);
+        }
+        self.paper_highlights.push(PaperHighlight {
+            made: made.clone(),
+            edited: made.clone(),
+            deleted: false,
+            book: book.to_string(),
+            page: page.trim().to_string(),
+            words: words.trim().to_string(),
+        });
+        self.sort_paper();
+        Ok(made)
+    }
+
+    /// `edit_paper_highlight` sets the page and words of the passage made at `made`, as of `now`.
+    pub fn edit_paper_highlight(
+        &mut self,
+        made: &str,
+        page: &str,
+        words: &str,
+        now: &str,
+    ) -> Result<(), Refusal> {
+        if words.trim().is_empty() {
+            return Err(Refusal::NoWords);
+        }
+        let passage = self.live_paper_highlight(made)?;
+        passage.page = page.trim().to_string();
+        passage.words = words.trim().to_string();
+        passage.edited = after(&passage.edited, now);
+        Ok(())
+    }
+
+    /// `delete_paper_highlight` deletes the passage made at `made` and every note written on it,
+    /// as of `now`: their rows stand, drawn nowhere.
+    pub fn delete_paper_highlight(&mut self, made: &str, now: &str) -> Result<(), Refusal> {
+        let id = self.paper_highlight_id(made).ok_or(Refusal::NoHighlight)?;
+        let passage = self.live_paper_highlight(made)?;
+        passage.deleted = true;
+        passage.edited = after(&passage.edited, now);
+        self.delete_notes(|n| n.on.as_ref().is_some_and(|on| on.id == id), now);
         Ok(())
     }
 
@@ -908,6 +1141,16 @@ impl Record {
             .iter_mut()
             .find(|b| !b.deleted && b.added == added)
             .ok_or(Refusal::NoBook)
+    }
+
+    /// `live_paper_highlight`: the passage standing that was made at `made`, in a paper book
+    /// standing, to change.
+    fn live_paper_highlight(&mut self, made: &str) -> Result<&mut PaperHighlight, Refusal> {
+        self.paper_highlight(made).ok_or(Refusal::NoHighlight)?;
+        self.paper_highlights
+            .iter_mut()
+            .find(|h| !h.deleted && h.made == made)
+            .ok_or(Refusal::NoHighlight)
     }
 
     /// `live_paper_sitting`: the sitting standing that was logged at `logged`, in a paper book
@@ -1390,6 +1633,145 @@ mod tests {
         assert_eq!(stats.highlights.len(), 1);
         assert_eq!(stats.books[0].highlights, vec![0]);
         assert_eq!(stats.written.len(), 1);
+    }
+
+    /// `note_on`: a note written at `written` on `passage`, as `Record::drawn` laid it in `book`.
+    fn note_on(
+        book: &PaperBook,
+        passage: Option<&Highlight>,
+        written: &str,
+    ) -> crate::written::Note {
+        crate::written::Note {
+            written: written.into(),
+            edited: written.into(),
+            key: book.key(),
+            extent: book.extent(),
+            on: passage.map(|h| crate::written::Passage {
+                id: HighlightId::of(h),
+                from: h.start,
+                to: h.end,
+                words: h.body.clone(),
+            }),
+            text: "On fear".into(),
+            deleted: false,
+        }
+    }
+
+    #[test]
+    fn a_passage_typed_with_its_page_draws_as_a_highlight_and_keeps_its_notes_through_an_edit() {
+        let mut held = record();
+        let made = held
+            .add_paper_highlight(ADDED, " xii ", "Every map\tis a list\nof fears. ", NOW)
+            .unwrap();
+        assert_eq!(made, NOW);
+        let again = held.add_paper_highlight(ADDED, "", "second", NOW).unwrap();
+        assert_eq!(
+            again, "2026-11-05T08:00:01",
+            "two made in one second stay two"
+        );
+        assert_eq!(
+            held.add_paper_highlight(ADDED, "3", " \n ", NOW),
+            Err(Refusal::NoWords)
+        );
+        assert_eq!(
+            held.add_paper_highlight("2026-01-01T00:00:00", "3", "words", NOW),
+            Err(Refusal::NoBook)
+        );
+
+        let text = held.text();
+        let row = "h\t2026-11-05T08:00:00\t2026-11-05T08:00:00\tlive\t2026-11-01T10:00:00\txii\t\
+                   Every map\\tis a list\\nof fears.";
+        assert!(text.lines().any(|l| l == row), "{text}");
+        let read = Record::from_text(&text);
+        assert_eq!(read.paper_highlights, held.paper_highlights);
+        assert_eq!(read.text(), text);
+        assert_eq!(crate::written::splice(&text, &held), text);
+
+        let drawn = held.drawn().record;
+        assert!(drawn.paper_highlights.is_empty());
+        let laid = drawn.highlights.iter().find(|h| h.at == made).unwrap();
+        assert_eq!(
+            (laid.kind, laid.page.as_str(), laid.location, laid.start),
+            (Kind::Highlight, "xii", -1, -1)
+        );
+        assert_eq!(laid.extent, held.paper_books[0].extent());
+        let s = crate::lang::Lang::English.strings();
+        assert_eq!(
+            crate::view::journal::label(laid, laid.extent, s),
+            "page xii"
+        );
+
+        // `paper_passage` answers what a note is written on; an edit of the page and words keeps
+        // the note under it.
+        let (passage, book) = held.paper_passage(&HighlightId::of(laid)).unwrap();
+        let book = book.clone();
+        held.add_note(note_on(&book, Some(&passage), "2026-11-05T09:00:00"));
+        held.edit_paper_highlight(
+            &made,
+            "xiii",
+            "Every map is a list of fears.",
+            "2026-11-06T08:00:00",
+        )
+        .unwrap();
+        let stats = Stats::drawn(
+            &held,
+            day("2026-11-06"),
+            true,
+            StatsFrom::App,
+            SittingFloor::All,
+        );
+        let rows = stats.book_highlights(0);
+        assert_eq!(rows.len(), 2);
+        let row = rows.iter().find(|r| r.highlight.at == made).unwrap();
+        assert_eq!(row.highlight.page, "xiii");
+        assert_eq!(row.highlight.body, "Every map is a list of fears.");
+        assert_eq!(row.notes.len(), 1, "the note stays under its passage");
+        assert_eq!(held.notes_on_paper_highlight(&made), 1);
+
+        // `delete_paper_highlight` takes the note on it along.
+        held.delete_paper_highlight(&made, "2026-11-07T08:00:00")
+            .unwrap();
+        assert!(held.notes[0].deleted);
+        assert_eq!(held.drawn().record.highlights.len(), 1);
+        assert_eq!(
+            held.edit_paper_highlight(&made, "1", "words", NOW),
+            Err(Refusal::NoHighlight)
+        );
+        assert_eq!(
+            held.edit_paper_highlight(&again, "1", "  ", NOW),
+            Err(Refusal::NoWords)
+        );
+    }
+
+    #[test]
+    fn a_passage_merges_by_its_moment_outlasts_a_reset_and_goes_with_its_book() {
+        let mut desk = record();
+        let made = desk.add_paper_highlight(ADDED, "12", "words", NOW).unwrap();
+        let mut kindle = Record::default();
+        assert!(kindle.take_written(&desk));
+        let older = kindle.clone();
+        desk.edit_paper_highlight(&made, "13", "other words", "2026-11-06T08:00:00")
+            .unwrap();
+        assert!(kindle.take_written(&desk));
+        assert_eq!(kindle.paper_highlights[0].page, "13");
+        assert!(!kindle.take_written(&older), "an older copy moves nothing");
+
+        let mut reset = desk.clone();
+        reset.watermark = "261104:010000".into();
+        assert!(reset.reset());
+        assert_eq!(reset.paper_highlights, desk.paper_highlights);
+        let mut restored = Record::default();
+        restored.fold_in(&desk);
+        assert_eq!(restored.paper_highlights, desk.paper_highlights);
+
+        let book = desk.paper_book(ADDED).unwrap().clone();
+        desk.add_note(note_on(&book, None, "2026-11-06T09:00:00"));
+        assert_eq!(desk.paper_journal(ADDED), 2);
+        desk.delete_paper_book(ADDED, "2026-11-07T08:00:00")
+            .unwrap();
+        assert!(desk.paper_highlights[0].deleted && desk.notes[0].deleted);
+        assert_eq!(desk.paper_journal(ADDED), 0);
+        assert!(desk.drawn().record.highlights.is_empty());
     }
 
     #[test]

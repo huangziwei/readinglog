@@ -64,6 +64,14 @@ pub struct Words {
     /// `delete_note_ask`: what deleting a note asks, `delete_note_said` under it.
     pub delete_note_ask: &'static str,
     pub delete_note_said: &'static str,
+    /// `add_highlight`: the button on a paper book's Journal opening a highlight's card, and
+    /// `type_passage` that card's field for its words.
+    pub add_highlight: &'static str,
+    pub type_passage: &'static str,
+    /// `delete_highlight_ask`: what deleting a paper book's highlight asks, `delete_highlight_said`
+    /// under it where `{d}` notes are written on it, `delete_note_said` where none are.
+    pub delete_highlight_ask: &'static str,
+    pub delete_highlight_said: &'static str,
     /// `title_field` … `tag_field`: the fields the book page and the bulk editor name;
     /// `add_type`, the field adding a type to a book, and `add`, the bulk editor's Add.
     pub title_field: &'static str,
@@ -164,16 +172,18 @@ pub struct Words {
     pub pages_span: &'static str,
     pub n_pages: &'static str,
     /// `delete_paper` … `delete_sitting_said`: deleting a paper book, `{d}` its sittings, and
-    /// one sitting, each asked first.
+    /// one sitting, each asked first; `delete_paper_journal_said` for a book whose Journal holds
+    /// anything.
     pub delete_paper: &'static str,
     pub delete_paper_ask: &'static str,
     pub delete_paper_said: &'static str,
+    pub delete_paper_journal_said: &'static str,
     pub delete_sitting_ask: &'static str,
     pub delete_sitting_said: &'static str,
     /// `restart_paper_said`: what `restart_ask` states over a paper book, its reading set aside.
     pub restart_paper_said: &'static str,
-    /// `refused_untitled` … `refused_gone`: why a paper book or sitting was not written, one for
-    /// each `paper::Refusal`, a book or sitting gone `refused_gone`.
+    /// `refused_untitled` … `refused_no_words`: why a paper book, sitting or highlight was not
+    /// written, one for each `paper::Refusal`, any of them gone `refused_gone`.
     pub refused_untitled: &'static str,
     pub refused_no_pages: &'static str,
     pub refused_under_logged: &'static str,
@@ -186,6 +196,7 @@ pub struct Words {
     pub refused_unread: &'static str,
     pub refused_unfinished: &'static str,
     pub refused_gone: &'static str,
+    pub refused_no_words: &'static str,
     /// `remove_cover` … `not_a_picture`: the button taking a cover off, what the add form's cover
     /// says before one is chosen or dropped (`drop_cover`), the pictures the dialog offers, and
     /// why a file was not taken as one.
@@ -243,6 +254,11 @@ const ENGLISH: Words = Words {
     add_note: "Add note",
     delete_note_ask: "Delete this note?",
     delete_note_said: "It goes for good, here and on its Kindle the next time that Kindle is plugged in.",
+    add_highlight: "Add highlight",
+    type_passage: "Type a passage…",
+    delete_highlight_ask: "Delete this highlight?",
+    delete_highlight_said: "It goes for good with the {d} note[s] written on it, here and on its Kindle the \
+                            next time that Kindle is plugged in.",
     title_field: "Title",
     authors_field: "Authors",
     publisher_field: "Publisher",
@@ -313,6 +329,9 @@ const ENGLISH: Words = Words {
     delete_paper_ask: "Delete this book?",
     delete_paper_said: "It goes for good with its {d} sitting[s], here and on its Kindle the next \
                         time that Kindle is plugged in.",
+    delete_paper_journal_said: "It goes for good with its {d} sitting[s] and everything in its \
+                                Journal, here and on its Kindle the next time that Kindle is \
+                                plugged in.",
     delete_sitting_ask: "Delete this sitting?",
     delete_sitting_said: "It goes for good, here and on its Kindle the next time that Kindle is plugged in.",
     restart_paper_said: "The Finished mark comes off, the progress goes back to 0%, and the next sitting logged starts a new reading. This reading still counts as read through, and its time, sittings and days are kept.",
@@ -328,6 +347,7 @@ const ENGLISH: Words = Words {
     refused_unread: "Log a sitting before marking the book finished.",
     refused_unfinished: "Only a finished book can be restarted.",
     refused_gone: "It is no longer there.",
+    refused_no_words: "A highlight needs its words.",
     remove_cover: "Remove the Cover",
     drop_cover: "Drop a cover here, or choose one.",
     pictures: "Pictures",
@@ -383,6 +403,11 @@ const GERMAN: Words = Words {
     add_note: "Notiz hinzufügen",
     delete_note_ask: "Diese Notiz löschen?",
     delete_note_said: "Sie verschwindet endgültig, hier und auf ihrem Kindle, sobald er das nächste Mal angeschlossen ist.",
+    add_highlight: "Markierung hinzufügen",
+    type_passage: "Passage abtippen…",
+    delete_highlight_ask: "Diese Markierung löschen?",
+    delete_highlight_said: "Sie verschwindet endgültig mit {d} Notiz[en] darauf, hier und auf ihrem Kindle, \
+                            sobald er das nächste Mal angeschlossen ist.",
     title_field: "Titel",
     authors_field: "Autoren",
     publisher_field: "Verlag",
@@ -453,6 +478,9 @@ const GERMAN: Words = Words {
     delete_paper_ask: "Dieses Buch löschen?",
     delete_paper_said: "Es verschwindet endgültig mit seinen {d} Sitzung[en], hier und auf seinem \
                         Kindle, sobald er das nächste Mal angeschlossen ist.",
+    delete_paper_journal_said: "Es verschwindet endgültig mit seinen {d} Sitzung[en] und allem in \
+                                seinem Journal, hier und auf seinem Kindle, sobald er das nächste \
+                                Mal angeschlossen ist.",
     delete_sitting_ask: "Diese Sitzung löschen?",
     delete_sitting_said: "Sie verschwindet endgültig, hier und auf ihrem Kindle, sobald er das \
                           nächste Mal angeschlossen ist.",
@@ -469,6 +497,7 @@ const GERMAN: Words = Words {
     refused_unread: "Tragen Sie zuerst eine Sitzung ein.",
     refused_unfinished: "Neu beginnen lässt sich nur ein fertiges Buch.",
     refused_gone: "Das gibt es nicht mehr.",
+    refused_no_words: "Eine Markierung braucht ihren Text.",
     remove_cover: "Titelbild entfernen",
     drop_cover: "Ziehen Sie ein Titelbild hierher, oder wählen Sie eines.",
     pictures: "Bilder",
@@ -522,6 +551,10 @@ const JAPANESE: Words = Words {
     add_note: "メモを追加",
     delete_note_ask: "このメモを削除しますか？",
     delete_note_said: "完全に消えます。Kindle からも、次につないだときに消えます。",
+    add_highlight: "ハイライトを追加",
+    type_passage: "一節を書き写す…",
+    delete_highlight_ask: "このハイライトを削除しますか？",
+    delete_highlight_said: "メモ{d}件とともに完全に消えます。Kindle からも、次につないだときに消えます。",
     title_field: "題名",
     authors_field: "著者",
     publisher_field: "出版社",
@@ -591,6 +624,7 @@ const JAPANESE: Words = Words {
     delete_paper: "この本を削除…",
     delete_paper_ask: "この本を削除しますか？",
     delete_paper_said: "{d}回の記録とともに完全に消えます。Kindle からも、次につないだときに消えます。",
+    delete_paper_journal_said: "{d}回の記録と札記のすべてとともに完全に消えます。Kindle からも、次につないだときに消えます。",
     delete_sitting_ask: "この記録を削除しますか？",
     delete_sitting_said: "完全に消えます。Kindle からも、次につないだときに消えます。",
     restart_paper_said: "読了の印が外れ、進捗は0%に戻ります。次に記録した回から新しい通読が始まります。これまでの通読は読了として数えられ、時間・回数・日数もそのまま残ります。",
@@ -606,6 +640,7 @@ const JAPANESE: Words = Words {
     refused_unread: "読了にする前に、1回分を記録してください。",
     refused_unfinished: "最初から読み直せるのは、読了した本だけです。",
     refused_gone: "もうありません。",
+    refused_no_words: "ハイライトの文を入れてください。",
     remove_cover: "表紙を外す",
     drop_cover: "表紙をここにドロップするか、選んでください。",
     pictures: "画像",
@@ -657,6 +692,10 @@ const SIMPLIFIED: Words = Words {
     add_note: "添加笔记",
     delete_note_ask: "删除这条笔记？",
     delete_note_said: "它会被永久删除，下次连接时也会从它的 Kindle 上删除。",
+    add_highlight: "添加标注",
+    type_passage: "抄录一段原文…",
+    delete_highlight_ask: "删除这条标注？",
+    delete_highlight_said: "它会连同上面的 {d} 条笔记被永久删除，下次连接时也会从它的 Kindle 上删除。",
     title_field: "书名",
     authors_field: "作者",
     publisher_field: "出版社",
@@ -726,6 +765,7 @@ const SIMPLIFIED: Words = Words {
     delete_paper: "删除这本书…",
     delete_paper_ask: "删除这本书？",
     delete_paper_said: "它会连同 {d} 次阅读记录被永久删除，下次连接时也会从它的 Kindle 上删除。",
+    delete_paper_journal_said: "它会连同 {d} 次阅读记录和札记中的全部内容被永久删除，下次连接时也会从它的 Kindle 上删除。",
     delete_sitting_ask: "删除这次阅读？",
     delete_sitting_said: "它会被永久删除，下次连接时也会从它的 Kindle 上删除。",
     restart_paper_said: "读完标记将被取消，进度归零，下一次记录的阅读将开始新的一遍。这一遍仍算作读完，已记录的时间、次数和天数都会保留。",
@@ -741,6 +781,7 @@ const SIMPLIFIED: Words = Words {
     refused_unread: "请先记录一次阅读，再标记读完。",
     refused_unfinished: "只有读完的书才能重新开始。",
     refused_gone: "它已经不在了。",
+    refused_no_words: "标注需要文字。",
     remove_cover: "移除封面",
     drop_cover: "把封面拖到这里，或选择一张。",
     pictures: "图片",
@@ -792,6 +833,10 @@ const TRADITIONAL: Words = Words {
     add_note: "新增筆記",
     delete_note_ask: "刪除這條筆記？",
     delete_note_said: "它會被永久刪除，下次連接時也會從它的 Kindle 上刪除。",
+    add_highlight: "新增標註",
+    type_passage: "抄錄一段原文…",
+    delete_highlight_ask: "刪除這條標註？",
+    delete_highlight_said: "它會連同上面的 {d} 條筆記被永久刪除，下次連接時也會從它的 Kindle 上刪除。",
     title_field: "書名",
     authors_field: "作者",
     publisher_field: "出版社",
@@ -861,6 +906,7 @@ const TRADITIONAL: Words = Words {
     delete_paper: "刪除這本書…",
     delete_paper_ask: "刪除這本書？",
     delete_paper_said: "它會連同 {d} 次閱讀記錄被永久刪除，下次連接時也會從它的 Kindle 上刪除。",
+    delete_paper_journal_said: "它會連同 {d} 次閱讀記錄和札記中的全部內容被永久刪除，下次連接時也會從它的 Kindle 上刪除。",
     delete_sitting_ask: "刪除這次閱讀？",
     delete_sitting_said: "它會被永久刪除，下次連接時也會從它的 Kindle 上刪除。",
     restart_paper_said: "讀完標記將被取消，進度歸零，下一次記錄的閱讀將開始新的一遍。這一遍仍算作讀完，已記錄的時間、次數和天數都會保留。",
@@ -876,6 +922,7 @@ const TRADITIONAL: Words = Words {
     refused_unread: "請先記錄一次閱讀，再標記讀完。",
     refused_unfinished: "只有讀完的書才能重新開始。",
     refused_gone: "它已經不在了。",
+    refused_no_words: "標註需要文字。",
     remove_cover: "移除封面",
     drop_cover: "把封面拖到這裡，或選擇一張。",
     pictures: "圖片",

@@ -694,8 +694,8 @@ fn set_paper_pages(
 }
 
 /// `delete_paper_book` deletes the paper book added at `added` in the Kindle `kindle`'s record, its
-/// sittings with it, once a dialog stating them is answered yes. `delete_paper_book` answers
-/// whether it went.
+/// sittings and its Journal with it, once a dialog stating them is answered yes.
+/// `delete_paper_book` answers whether it went.
 #[tauri::command]
 async fn delete_paper_book(
     app: AppHandle,
@@ -707,7 +707,12 @@ async fn delete_paper_book(
     let lang = ws.config.lang();
     let (s, w) = (lang.strings(), screen::Words::of(lang));
     let sittings = paper::sittings_in(&ws, &kindle, &added).map_err(|err| refused(&ws, err))?;
-    let note = counted(w.delete_paper_said, sittings as i64);
+    let journal = paper::journal_in(&ws, &kindle, &added).map_err(|err| refused(&ws, err))?;
+    let said = match journal {
+        0 => w.delete_paper_said,
+        _ => w.delete_paper_journal_said,
+    };
+    let note = counted(said, sittings as i64);
     if !ask(&app, w.delete_paper_ask, note, s.delete_do, s.cancel) {
         return Ok(false);
     }
@@ -805,6 +810,59 @@ async fn restart_paper(
         return Ok(false);
     }
     paper::restart(&ws, &kindle, &added).map_err(|err| refused(&ws, err))?;
+    Ok(true)
+}
+
+/// `add_paper_highlight` holds `passage` as a highlight of the paper book added at `book`, in the
+/// Kindle `kindle`'s record, answering the moment that names it.
+#[tauri::command]
+fn add_paper_highlight(
+    app: AppHandle,
+    open: State<'_, Open>,
+    kindle: String,
+    book: String,
+    passage: paper::Passage,
+) -> Answer<String> {
+    let ws = Workspace::open(&folder(&app, &open)?).map_err(said)?;
+    paper::highlight(&ws, &kindle, &book, &passage).map_err(|err| refused(&ws, err))
+}
+
+/// `edit_paper_highlight` sets the highlight of a paper book made at `made` in the Kindle
+/// `kindle`'s record, to `passage`.
+#[tauri::command]
+fn edit_paper_highlight(
+    app: AppHandle,
+    open: State<'_, Open>,
+    kindle: String,
+    made: String,
+    passage: paper::Passage,
+) -> Answer<()> {
+    let ws = Workspace::open(&folder(&app, &open)?).map_err(said)?;
+    paper::reword_highlight(&ws, &kindle, &made, &passage).map_err(|err| refused(&ws, err))
+}
+
+/// `delete_paper_highlight` deletes the highlight of a paper book made at `made` in the
+/// Kindle `kindle`'s record, and the notes written on it, once a dialog is answered yes.
+/// `delete_paper_highlight` answers whether it went.
+#[tauri::command]
+async fn delete_paper_highlight(
+    app: AppHandle,
+    open: State<'_, Open>,
+    kindle: String,
+    made: String,
+) -> Answer<bool> {
+    let ws = Workspace::open(&folder(&app, &open)?).map_err(said)?;
+    let lang = ws.config.lang();
+    let (s, w) = (lang.strings(), screen::Words::of(lang));
+    let notes = paper::notes_on(&ws, &kindle, &made).map_err(|err| refused(&ws, err))?;
+    let note = match notes {
+        0 => w.delete_note_said.to_string(),
+        n => counted(w.delete_highlight_said, n as i64),
+    };
+    if !ask(&app, w.delete_highlight_ask, note, s.delete_do, s.cancel) {
+        return Ok(false);
+    }
+    paper::delete_highlight(&ws, &kindle, &made).map_err(|err| refused(&ws, err))?;
     Ok(true)
 }
 
@@ -948,6 +1006,9 @@ pub fn run() {
             delete_sitting,
             mark_paper,
             restart_paper,
+            add_paper_highlight,
+            edit_paper_highlight,
+            delete_paper_highlight,
             edit_metadata,
             edit_metadata_each,
             rename_metadata,
