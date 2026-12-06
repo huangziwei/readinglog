@@ -524,7 +524,8 @@ svg text {
 .hero .meter b {
   font-size: 13px;
 }
-/* `.standing`: a paper book's meter, its `.marks` beside it */
+/* `.standing`: a meter with its `.marks` beside it: a paper book's acts, or a Kindle book's
+   Read on Paper… */
 .hero .standing {
   display: flex;
   flex-wrap: wrap;
@@ -1949,7 +1950,8 @@ section h2 .said .search {
   margin: 16px 0 0;
   max-width: 640px;
 }
-.paperadd h3 {
+.paperadd h3,
+.papercopy h3 {
   margin: 0 0 14px;
   font-size: 12px;
   font-weight: 600;
@@ -2029,19 +2031,48 @@ select.box {
   outline: 3px dashed var(--accent);
   outline-offset: 4px;
 }
-.paperadd .acts {
+.paperadd .acts,
+.papercopy .acts {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
   margin: 0;
 }
-.paperadd .acts button {
+.paperadd .acts button,
+.papercopy .acts button {
   margin-left: 0;
 }
-.paperadd .acts .save {
+.paperadd .acts .save,
+.papercopy .acts .save {
   background: var(--accent);
   color: #fff;
   box-shadow: none;
+}
+/* `.papercopy`: the card under a Kindle book's meter adding its paper copy, the pages its one
+   field, or joining a paper book added before, a chip each under `.joins` */
+.papercopy {
+  margin: 16px 0 0;
+  max-width: 520px;
+}
+.papercopy .lede {
+  margin: 0 0 12px;
+}
+.papercopy .fields {
+  grid-template-columns: minmax(0, 180px);
+}
+.papercopy .joins {
+  margin: 14px 0 0;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--rule);
+}
+.papercopy .joins .lede {
+  margin: 0 0 10px;
+}
+.papercopy .joins .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
 }
 /* `.ledger`: a paper book's sittings, `.entry` logging one over each `.month`
    line and its `.sitting` rows, a row's `.open` editor standing in its place */
@@ -2150,12 +2181,13 @@ select.box {
   border-top: 1px solid var(--rule);
   text-align: left;
 }
-/* `.paperedit`: a paper book's pages in its editor, and Delete This Book at the left of
-   the editor's buttons */
+/* `.paperedit`: a paper book's pages in its editor, and Delete This Book, or a joined book's
+   Separate the Paper Book, at the left of the editor's buttons */
 .paperedit .field {
   width: 140px;
 }
-.metaedit [data-act="delete-paper"] {
+.metaedit [data-act="delete-paper"],
+.metaedit [data-act="separate-paper"] {
   margin-right: auto;
 }
 /* `hidden` hides, whatever display a rule above sets. */

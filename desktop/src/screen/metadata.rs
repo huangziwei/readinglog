@@ -581,8 +581,8 @@ fn separate(cx: &Ctx, asked: &Linking, class: &str) -> String {
 }
 
 /// `editor`: `at`'s editor: its title, authors and publisher, each field holding what `values`
-/// states, the book's own words with Revert under a title or authors `cx.metadata` sets; a paper
-/// book's adds its pages, its cover and Delete This Book (`paper::editing`, `paper::deleting`).
+/// states, the book's own words with Revert under a title or authors `cx.metadata` sets, and a
+/// paper book's part (`paper::editing`, `paper::deleting`): its pages, cover, Delete or Separate.
 fn editor(cx: &Ctx, at: usize, values: &Values) -> String {
     let w = Words::of(cx.lang);
     let book = &cx.stats.books[at];

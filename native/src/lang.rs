@@ -35,6 +35,17 @@ pub enum Lang {
     TraditionalChinese,
 }
 
+/// `DateOrder`: the order a date in one [`Lang`] runs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateOrder {
+    /// `MonthDay`: `Sep 3, 2026`.
+    MonthDay,
+    /// `DayMonth`: `3. Sep 2026`.
+    DayMonth,
+    /// `YearMonthDay`: `2026年9月3日`.
+    YearMonthDay,
+}
+
 /// `LOCALE_FILE`: the file [`Lang::detect`] reads.
 const LOCALE_FILE: &str = "/var/local/system/locale";
 
@@ -460,8 +471,8 @@ pub struct Strings {
     pub minutes: &'static str,
     pub unit_space: bool,
 
-    /// `date_ymd`: whether a date runs year first: `2026年9月3日`.
-    pub date_ymd: bool,
+    /// `dates`: the order a date runs in.
+    pub dates: DateOrder,
 
     pub months: [&'static str; 12],
     pub months_short: [&'static str; 12],
@@ -712,7 +723,7 @@ const ENGLISH: Strings = Strings {
     minutes: "m",
     unit_space: false,
 
-    date_ymd: false,
+    dates: DateOrder::MonthDay,
 
     months: [
         "January",
@@ -980,7 +991,7 @@ const GERMAN: Strings = Strings {
     minutes: "m",
     unit_space: false,
 
-    date_ymd: false,
+    dates: DateOrder::DayMonth,
 
     months: [
         "Januar",
@@ -1236,7 +1247,7 @@ const JAPANESE: Strings = Strings {
     minutes: "分",
     unit_space: false,
 
-    date_ymd: true,
+    dates: DateOrder::YearMonthDay,
 
     months: [
         "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月",
@@ -1477,7 +1488,7 @@ const SIMPLIFIED: Strings = Strings {
     minutes: "分",
     unit_space: false,
 
-    date_ymd: true,
+    dates: DateOrder::YearMonthDay,
 
     months: [
         "一月",
@@ -1729,7 +1740,7 @@ const TRADITIONAL: Strings = Strings {
     minutes: "分",
     unit_space: false,
 
-    date_ymd: true,
+    dates: DateOrder::YearMonthDay,
 
     months: [
         "一月",

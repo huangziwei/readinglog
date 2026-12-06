@@ -796,14 +796,16 @@ impl App {
         }
     }
 
-    /// `set_finished` sets `Book::finished` on the book at `index`, total the record again and
-    /// write it out; a failed `save` leaves the mark in `stats` and off the disk.
+    /// `set_finished` sets `Book::finished` on the book at `index`, its paper book's mark off with
+    /// its own, totals the record again and writes it out; a failed `save` leaves the mark in
+    /// `stats` and off the disk.
     fn set_finished(&mut self, index: usize, on: bool) -> Action {
         let Some(book) = self.stats.books.get(index) else {
             return Action::Nothing;
         };
         let (extent, key, cde_type) = (book.extent, book.cde_key.clone(), book.cde_type.clone());
-        if !self.record.set_finished(extent, &key, on) {
+        let unmarked = !on && self.record.unmark_copy(&key, &now());
+        if !self.record.set_finished(extent, &key, on) && !unmarked {
             return Action::Nothing;
         }
         self.hand_over_mark(extent, &key, &cde_type, on);
@@ -846,13 +848,15 @@ impl App {
         }
     }
 
-    /// `restart`: the book at `index` gives up its progress and its mark, then opens through
-    /// `open::uri`.
+    /// `restart`: the book at `index` gives up its progress and its mark, a paper book joined to it
+    /// setting its reading aside with it, then opens through `open::uri`.
     fn restart(&mut self, index: usize) -> Action {
         if let Some(book) = self.stats.books.get(index) {
             let (extent, key, cde_type) =
                 (book.extent, book.cde_key.clone(), book.cde_type.clone());
-            if self.record.restart(extent, &key, self.today) {
+            // `set_copy_aside` first: it reads the mark `restart` takes off.
+            let aside = self.record.set_copy_aside(&key, &now());
+            if self.record.restart(extent, &key, self.today) | aside {
                 self.hand_over_mark(extent, &key, &cde_type, false);
                 self.build_stats();
                 if let Err(err) = self.record.keep(&self.dir, &mut self.seen) {
@@ -1793,6 +1797,12 @@ impl Drop for App {
             crate::keyboard::close();
         }
     }
+}
+
+/// `now`: the local clock as the instant a written row is stamped with.
+fn now() -> String {
+    let (day, secs) = date::now();
+    date::stamp(day, secs)
 }
 
 /// `record_bytes`: what the record takes on disk, read off the file; zero where there is none to

@@ -813,6 +813,66 @@ async fn restart_paper(
     Ok(true)
 }
 
+/// `copy_on_paper` adds a paper book of `pages` in the Kindle `kindle`'s record, joined to its
+/// book `key` names, answering the moment that names it.
+#[tauri::command]
+fn copy_on_paper(
+    app: AppHandle,
+    open: State<'_, Open>,
+    kindle: String,
+    key: String,
+    pages: i64,
+) -> Answer<String> {
+    let ws = Workspace::open(&folder(&app, &open)?).map_err(said)?;
+    paper::copy(&ws, &kindle, &key, pages).map_err(|err| refused(&ws, err))
+}
+
+/// `join_paper` joins the paper book added at `added`, in the Kindle `kindle`'s record, to its book
+/// `key` names, once a dialog naming it and its sittings is answered yes. `join_paper` answers
+/// whether it joined.
+#[tauri::command]
+async fn join_paper(
+    app: AppHandle,
+    open: State<'_, Open>,
+    kindle: String,
+    added: String,
+    key: String,
+) -> Answer<bool> {
+    let ws = Workspace::open(&folder(&app, &open)?).map_err(said)?;
+    let lang = ws.config.lang();
+    let (s, w) = (lang.strings(), screen::Words::of(lang));
+    let (title, sittings) =
+        paper::joining(&ws, &kindle, &added).map_err(|err| refused(&ws, err))?;
+    let note = counted(w.join_said, sittings as i64).replace("{t}", &title);
+    if !ask(&app, w.join_ask, note, w.join_do, s.cancel) {
+        return Ok(false);
+    }
+    paper::join(&ws, &kindle, &added, &key).map_err(|err| refused(&ws, err))?;
+    Ok(true)
+}
+
+/// `separate_paper` parts the paper book added at `added` in the Kindle `kindle`'s record from
+/// the Kindle book it is joined to, once a dialog stating its sittings is answered yes.
+/// `separate_paper` answers whether it was parted.
+#[tauri::command]
+async fn separate_paper(
+    app: AppHandle,
+    open: State<'_, Open>,
+    kindle: String,
+    added: String,
+) -> Answer<bool> {
+    let ws = Workspace::open(&folder(&app, &open)?).map_err(said)?;
+    let lang = ws.config.lang();
+    let (s, w) = (lang.strings(), screen::Words::of(lang));
+    let sittings = paper::sittings_in(&ws, &kindle, &added).map_err(|err| refused(&ws, err))?;
+    let note = counted(w.separate_paper_said, sittings as i64);
+    if !ask(&app, w.separate_paper_ask, note, w.separate_do, s.cancel) {
+        return Ok(false);
+    }
+    paper::separate(&ws, &kindle, &added).map_err(|err| refused(&ws, err))?;
+    Ok(true)
+}
+
 /// `add_paper_highlight` holds `passage` as a highlight of the paper book added at `book`, in the
 /// Kindle `kindle`'s record, answering the moment that names it.
 #[tauri::command]
@@ -1006,6 +1066,9 @@ pub fn run() {
             delete_sitting,
             mark_paper,
             restart_paper,
+            copy_on_paper,
+            join_paper,
+            separate_paper,
             add_paper_highlight,
             edit_paper_highlight,
             delete_paper_highlight,

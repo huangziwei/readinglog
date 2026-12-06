@@ -64,6 +64,9 @@ const WRITING = new Set([
   "remove_paper_cover",
   "mark_paper",
   "restart_paper",
+  "copy_on_paper",
+  "join_paper",
+  "separate_paper",
   "add_paper_highlight",
   "edit_paper_highlight",
   "delete_paper_highlight",
@@ -184,7 +187,7 @@ function template(id) {
 /** `closeAny` closes whatever `editing` holds open. */
 function closeAny() {
   if (!editing) return;
-  if (editing.matches("[data-paper-add]")) {
+  if (editing.matches("[data-paper-add], [data-paper-copy]")) {
     editing.hidden = true;
     editing = null;
     return;
@@ -1584,6 +1587,54 @@ document.addEventListener("click", async (event) => {
     case "remove-paper-cover":
       await stageCover(main.querySelector("[data-paper-edit]"), null);
       break;
+    case "read-on-paper": {
+      const card = main.querySelector("[data-paper-copy]");
+      if (!card.hidden) {
+        closeAny();
+        break;
+      }
+      closeAny();
+      card.hidden = false;
+      card.querySelector("[name=pages]").focus();
+      editing = card;
+      break;
+    }
+    case "cancel-copy":
+      closeAny();
+      break;
+    case "save-copy": {
+      const card = act.closest("[data-paper-copy]");
+      await call("copy_on_paper", {
+        kindle: card.dataset.kindle,
+        key: card.dataset.key,
+        pages: pageNumber(fieldsOf(card).pages),
+      });
+      editing = null;
+      await show();
+      break;
+    }
+    case "join-paper": {
+      const card = act.closest("[data-paper-copy]");
+      const joined = await call("join_paper", {
+        kindle: card.dataset.kindle,
+        added: act.dataset.join,
+        key: card.dataset.key,
+      });
+      if (joined) {
+        editing = null;
+        await show();
+      }
+      break;
+    }
+    case "separate-paper": {
+      // `separate-paper` stands with the editor's buttons, beside `[data-paper-edit]`.
+      const book = act.closest(".metaedit").querySelector("[data-paper-edit]").dataset;
+      if (await call("separate_paper", { kindle: book.kindle, added: book.added })) {
+        closeMeta();
+        await show();
+      }
+      break;
+    }
     case "delete-paper": {
       // `delete-paper` stands with the editor's buttons, beside `[data-paper-edit]`.
       const book = act.closest(".metaedit").querySelector("[data-paper-edit]").dataset;
@@ -1599,7 +1650,9 @@ document.addEventListener("click", async (event) => {
 // the form `editing` holds, never while `isComposing`.
 main.addEventListener("keydown", (event) => {
   if (event.target.tagName !== "INPUT" || event.isComposing || event.keyCode === 229) return;
-  const form = event.target.closest("[data-paper-add], [data-log], [data-sitting], [data-passage]");
+  const form = event.target.closest(
+    "[data-paper-add], [data-paper-copy], [data-log], [data-sitting], [data-passage]",
+  );
   if (!form) return;
   if (event.key === "Escape" && editing?.contains(form)) {
     event.preventDefault();
@@ -1607,7 +1660,7 @@ main.addEventListener("keydown", (event) => {
     return;
   }
   const save = form.querySelector(
-    '[data-act="save-paper"], [data-act="log-sitting"], [data-act="save-sitting"], [data-act="save-passage"]',
+    '[data-act="save-paper"], [data-act="save-copy"], [data-act="log-sitting"], [data-act="save-sitting"], [data-act="save-passage"]',
   );
   if (event.key !== "Enter" || !save) return;
   event.preventDefault();

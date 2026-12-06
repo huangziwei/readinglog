@@ -39,12 +39,16 @@ pub struct BookStat {
     pub finished: bool,
     /// `Book::restarted_on`, which the reading standing is not in.
     pub restarted_on: Vec<i64>,
+    /// `Book::through_on_paper`.
+    pub through_on_paper: bool,
     pub seconds: i64,
     /// `counted_seconds`: `Sitting`'s count under any [`StatsFrom`], `words`'s span on `Kindle`.
     pub counted_seconds: i64,
     /// `paged_seconds`: the parts of `seconds` carrying `Measure::Paged` and `Measure::Awake`.
     pub paged_seconds: i64,
     pub awake_seconds: i64,
+    /// `paper_seconds`: the part of `seconds` read on paper, off `q` rows, which state no word.
+    pub paper_seconds: i64,
     pub sittings: i64,
     pub page_turns: i64,
     pub words: i64,
@@ -122,9 +126,9 @@ impl BookStat {
     }
 
     /// `can_mark`: whether `finished` can be set: a Kindle book whose `percent` states neither
-    /// way. A paper book's sittings state it.
+    /// way, nor a sitting on the paper book joined to it; never a paper book, whose sittings do.
     pub fn can_mark(&self) -> bool {
-        !self.is_paper() && !self.read_through()
+        !self.is_paper() && !self.read_through() && !self.through_on_paper
     }
 
     /// `is_paper`: whether this is a book read on paper, its rows written on the desktop.
@@ -200,19 +204,20 @@ impl BookStat {
     }
 
     /// `wpm`: words a minute: `stated_wpm` under [`StatsFrom::Kindle`], else this mode's own words
-    /// over this mode's own seconds, both off one source and never the pages over the counter.
+    /// over this mode's own seconds less those read on paper, both off one source and never the
+    /// pages over the counter.
     pub fn wpm(&self, from: StatsFrom) -> Option<i64> {
         if let (StatsFrom::Kindle, Some(stated)) = (from, self.stated_wpm) {
             return Some(stated);
         }
         let (words, read) = match from {
-            StatsFrom::App => (self.words, self.seconds),
+            StatsFrom::App => (self.words, self.seconds - self.paper_seconds),
             // `timer.model`'s own figures before this record's, which reach
             // reading before [`Record::reset_at`] as `Self::time_left` does.
             StatsFrom::Kindle if self.timer_words > 0 && self.timer_seconds > 0 => {
                 (self.timer_words, self.timer_seconds)
             }
-            StatsFrom::Kindle => (self.words, self.counted_seconds),
+            StatsFrom::Kindle => (self.words, self.counted_seconds - self.paper_seconds),
         };
         (words > 0 && read > 0).then(|| words * 60 / read)
     }
@@ -318,10 +323,9 @@ pub struct Across<'a> {
 }
 
 impl Stats {
-    /// [`Self::build`] over `record` as `Record::drawn` draws it, paper books and sittings laid
-    /// in, corrections in place, every `w` row laid in ([`Self::written`] naming them) and each
-    /// book in its `d` rows' metadata ([`Self::lay_metadata`]); over `record` itself where it
-    /// holds none of them.
+    /// [`Self::build`] over `record` as `Record::drawn` draws it, paper rows, corrections and `w`
+    /// rows laid in ([`Self::written`] naming the last), each book in its `d` rows' metadata
+    /// ([`Self::lay_metadata`]); over `record` itself where it holds none of them.
     pub fn drawn(
         record: &Record,
         today: i64,
@@ -1243,6 +1247,7 @@ fn fresh(extent: i64, found: &record::Book, day: i64) -> BookStat {
         cde_type: found.cde_type.clone(),
         finished: found.finished,
         restarted_on: found.restarted_on.clone(),
+        through_on_paper: found.through_on_paper,
         title: found.title.clone(),
         author: found.author.clone(),
         thumbnail: cover(found),
@@ -1254,6 +1259,7 @@ fn fresh(extent: i64, found: &record::Book, day: i64) -> BookStat {
         counted_seconds: 0,
         paged_seconds: 0,
         awake_seconds: 0,
+        paper_seconds: 0,
         sittings: 0,
         page_turns: 0,
         words: 0,
@@ -1354,6 +1360,10 @@ fn spread_over(secs: i64, from: i64, to: i64) -> Vec<(u8, i64)> {
 fn credit(book: &mut BookStat, s: &sitting::Sitting, day: i64, secs: i64, words: i64) {
     book.seconds += secs;
     book.counted_seconds += s.seconds;
+    // `s.asin`: a paper book's key on every sitting laid in off a `q` row, whichever book holds it.
+    if s.asin.as_deref().is_some_and(crate::paper::is_paper) {
+        book.paper_seconds += s.seconds;
+    }
     match s.measure {
         Measure::Counted | Measure::Timed => {}
         Measure::Paged => book.paged_seconds += secs,

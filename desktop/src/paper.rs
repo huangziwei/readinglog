@@ -285,6 +285,43 @@ pub fn restart(ws: &Workspace, kindle: &str, added: &str) -> Result<()> {
     keep_written(&source)
 }
 
+/// `copy` adds a paper book of `pages` to the record of the Kindle `kindle` names, joined to its
+/// book `key` names, that book's title, authors and language on its row; answers the moment that
+/// names it.
+pub fn copy(ws: &Workspace, kindle: &str, key: &str, pages: i64) -> Result<String> {
+    let mut source = source(ws, kindle)?;
+    let added = source.record.copy_on_paper(key, pages, &now())?;
+    keep_written(&source)?;
+    Ok(added)
+}
+
+/// `joining`: the title of the paper book added at `added` and how many sittings stand in it, what
+/// [`join`] asks over.
+pub fn joining(ws: &Workspace, kindle: &str, added: &str) -> Result<(String, usize)> {
+    let source = source(ws, kindle)?;
+    let book = source.record.paper_book(added).ok_or(Refusal::NoBook)?;
+    Ok((
+        book.title.clone(),
+        source.record.paper_sittings_of(added).len(),
+    ))
+}
+
+/// `join` joins the paper book added at `added` to the Kindle book `key` names: its sittings,
+/// highlights and the notes written on it count as that book's from then on.
+pub fn join(ws: &Workspace, kindle: &str, added: &str, key: &str) -> Result<()> {
+    let mut source = source(ws, kindle)?;
+    source.record.join_paper(added, key, &now())?;
+    keep_written(&source)
+}
+
+/// `separate` parts the paper book added at `added` from the Kindle book it is joined to, a book of
+/// its own again.
+pub fn separate(ws: &Workspace, kindle: &str, added: &str) -> Result<()> {
+    let mut source = source(ws, kindle)?;
+    source.record.separate_paper(added, &now())?;
+    keep_written(&source)
+}
+
 /// `highlight` holds `passage` as a highlight of the book added at `book`, made at the clock's
 /// moment, and answers the moment that names it.
 pub fn highlight(ws: &Workspace, kindle: &str, book: &str, passage: &Passage) -> Result<String> {
@@ -459,6 +496,53 @@ mod tests {
         let held = Record::load(&ws.kindle_dir("G000K1").join("record"));
         assert!(held.paper_books[0].deleted && held.paper_sittings[0].deleted);
         assert_eq!(held.drawn().record.books.len(), 1);
+    }
+
+    #[test]
+    fn a_copy_and_a_join_draw_one_book_in_the_kindles_record_and_separating_draws_two() {
+        let ws = with_kindle("paper-copied");
+        let dir = ws.kindle_dir("G000K1").join("record");
+        let refused = |err: anyhow::Error| err.downcast_ref::<Refusal>().copied();
+        assert_eq!(
+            refused(copy(&ws, "", "B9", 300).unwrap_err()),
+            Some(Refusal::NoKindleBook)
+        );
+        let added = copy(&ws, "", "B1", 300).unwrap();
+        let held = Record::load(&dir);
+        let book = held.paper_book(&added).unwrap();
+        assert_eq!(
+            (book.title.as_str(), book.pages, book.copy_of.as_str()),
+            ("One", 300, "B1")
+        );
+        log(
+            &ws,
+            "",
+            &added,
+            &read("2026-09-02", "21:10", "22:40", (0, 30)),
+        )
+        .unwrap();
+        let drawn = Record::load(&dir).drawn().record;
+        assert_eq!(drawn.books.len(), 1, "one book, read on both");
+        assert_eq!(
+            (drawn.books[0].cde_key.as_str(), drawn.books[0].percent),
+            ("B1", 10.0)
+        );
+        assert_eq!(joining(&ws, "", &added).unwrap(), ("One".to_string(), 1));
+
+        separate(&ws, "", &added).unwrap();
+        assert_eq!(Record::load(&dir).drawn().record.books.len(), 2);
+        join(&ws, "", &added, "B1").unwrap();
+        assert_eq!(
+            refused(join(&ws, "", &added, "B1").unwrap_err()),
+            Some(Refusal::Joined)
+        );
+        assert_eq!(
+            refused(copy(&ws, "", "B1", 300).unwrap_err()),
+            Some(Refusal::Joined)
+        );
+        let held = Record::load(&dir);
+        assert_eq!(held.drawn().record.books.len(), 1);
+        assert_eq!(held.sittings.len(), 1, "the Kindle's own rows stand");
     }
 
     #[test]

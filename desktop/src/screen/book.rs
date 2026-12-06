@@ -351,8 +351,14 @@ pub(super) fn highlight(
             esc(w.edit)
         )
     };
-    // `typed`: a paper book's passage, its row stating its moment and page.
-    let (typed, part) = match book.is_paper() {
+    // `typed`: a passage typed from a paper book, on its own page or on the Kindle book's it is
+    // joined to, its row stating its moment and page.
+    let typed_here = book.is_paper()
+        || cx.paper_of(at).is_some_and(|(rows, paper)| {
+            rows.paper_passage(&HighlightId::of(highlight))
+                .is_some_and(|(_, from)| from.added == paper.added)
+        });
+    let (typed, part) = match typed_here {
         true => (
             format!(
                 " data-made=\"{}\" data-page=\"{}\"",

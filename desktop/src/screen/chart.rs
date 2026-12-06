@@ -1,6 +1,6 @@
-//! The charts, as SVG drawn off `Stats` series: [`Look`] holds every colour as
-//! a literal, `charts::level` gives a day's step, and `book_graphs::cut_to`
-//! cuts the columns a book's two bands stand on.
+//! `chart`: the charts as SVG drawn off `Stats` series: [`Look`] holds every colour as a literal,
+//! `charts::level` gives a day's step, and `book_graphs::cut_to` cuts the columns a book's two
+//! bands stand on.
 
 use std::fmt::Write as _;
 
@@ -14,8 +14,8 @@ use readinglog_native::view::{alltime, book_graphs};
 use super::esc;
 use super::look::{Look, hex};
 
-/// Opens an `<svg>` `width` by `height`, its `font-family` drawn wherever a
-/// `<text>` takes no family from the page.
+/// `open`: an `<svg>` `width` by `height`, its `font-family` drawn wherever a `<text>` takes no
+/// family from the page.
 fn open(width: f32, height: f32) -> String {
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" \
@@ -23,13 +23,13 @@ fn open(width: f32, height: f32) -> String {
     )
 }
 
-/// The year laid out a week to a column, `week` deciding the first row:
-/// the column of each day and how wide one column is.
+/// `Weeks`: the year laid out a week to a column, `week` deciding the first row: the column of each
+/// day and how wide one column is.
 #[derive(Clone, Copy)]
 pub struct Weeks {
     pub first: i64,
     pub last: i64,
-    /// The day the first column's first row stands for.
+    /// `origin`: the day the first column's first row stands for.
     pub origin: i64,
     pub columns: i64,
     pub left: f32,
@@ -57,9 +57,9 @@ impl Weeks {
     }
 }
 
-/// One year as one strip, a column a week. `opened` and `today` bound the days
-/// filled, one before `opened` an outline; `day_link` opens each day with
-/// reading, and `month_link` each month's name.
+/// `strip`: one year as one strip, a column a week; `opened` and `today` bound the days filled, one
+/// before `opened` an outline; `day_link` opens each day with reading, `month_link` each month's
+/// name.
 #[allow(clippy::too_many_arguments)]
 pub fn strip(
     stats: &Stats,
@@ -149,39 +149,40 @@ pub fn strip(
     svg
 }
 
-/// The widest a bar draws: the Kindle's `Theme::row_h` at the window's 14 px body.
+/// `ROW_H`: the widest a bar draws, the Kindle's `Theme::row_h` at the window's 14 px body.
 const ROW_H: f32 = 38.0;
 
-/// The size a bar's figure and a cut's run are set at.
+/// `FIGURE_PX`: the size a bar's figure and a cut's run are set at.
 const FIGURE_PX: f32 = 11.0;
 
-/// The least a figure shrinks to before [`thinned`] states fewer.
+/// `FIGURE_FLOOR`: the least a figure shrinks to before [`thinned`] states fewer.
 const FIGURE_FLOOR: f32 = 8.0;
 
-/// How far one line of figures stands under the line over it.
+/// `LINE`: how far one line of figures stands under the line over it.
 const LINE: f32 = 14.0;
 
-/// The air a figure keeps inside its bar's head, and twice what it keeps over one.
+/// `INSET`: the air a figure keeps inside its bar's head, and twice what it keeps over one.
 const INSET: f32 = 5.0;
 
-/// The size an axis names its columns at.
+/// `AXIS_PX`: the size an axis names its columns at.
 const AXIS_PX: f32 = 10.0;
 
-/// How wide `c` sets at `px`: a Han or kana character a full `px`, any other
-/// six tenths of it.
+/// `char_wide`: how wide `c` sets at `px`: a Han or kana character a full `px`, a space or a stop
+/// three tenths of it, any other six tenths.
 fn char_wide(c: char, px: f32) -> f32 {
-    match c as u32 {
-        0x2E80.. => px,
+    match c {
+        ' ' | '.' | ',' | ':' => px * 0.3,
+        c if c as u32 >= 0x2E80 => px,
         _ => px * 0.6,
     }
 }
 
-/// How wide `text` sets at `px`, by [`char_wide`].
+/// `wide`: how wide `text` sets at `px`, by [`char_wide`].
 fn wide(text: &str, px: f32) -> f32 {
     text.chars().map(|c| char_wide(c, px)).sum()
 }
 
-/// The air that stands between two cells of a row `count` columns across.
+/// `cell_gap`: the air between two cells of a row `count` columns across.
 fn cell_gap(count: usize) -> f32 {
     match count > 16 {
         true => 2.0,
@@ -189,9 +190,9 @@ fn cell_gap(count: usize) -> f32 {
     }
 }
 
-/// A row of columns as `charts::columns` lays one out: each cell's left edge and
-/// width, the air between two, the cuts with the run each states, and the
-/// `width` every figure and name stays inside.
+/// `Row`: a row of columns as `charts::columns` lays one out: each cell's left edge and width, the
+/// air between two, the cuts with the run each states, and the `width` every figure and name stays
+/// inside.
 struct Row<'a> {
     cells: &'a [(f32, f32)],
     gap: f32,
@@ -205,33 +206,32 @@ impl Row<'_> {
         self.breaks.contains(&at)
     }
 
-    /// The length of the run break `at` stands for, where it states one.
+    /// `figure`: the length of the run break `at` stands for, where it states one.
     fn figure(&self, at: usize) -> Option<&String> {
         let nth = self.breaks.iter().position(|b| *b == at)?;
         self.said.get(nth).filter(|said| !said.is_empty())
     }
 
-    /// The width a cell standing for no break has, which a bar and a figure
-    /// are cut to.
+    /// `ordinary`: the width of a cell standing for no break, the width a bar and a figure are cut
+    /// to.
     fn ordinary(&self) -> f32 {
         (0..self.cells.len())
             .find(|at| !self.holds(*at))
             .map_or(1.0, |at| self.cells[at].1)
     }
 
-    /// How wide a bar stands: three quarters of its cell, never wider than a
-    /// row.
+    /// `bar`: how wide a bar stands: three quarters of its cell, never wider than a row.
     fn bar(&self) -> f32 {
         (self.ordinary() * 0.75).clamp(1.0, ROW_H)
     }
 
-    /// Where the bar of column `at` opens, centred in its cell.
+    /// `opens`: where the bar of column `at` opens, centred in its cell.
     fn opens(&self, at: usize) -> f32 {
         let (x, w) = self.cells[at];
         x + (w - self.bar()) / 2.0
     }
 
-    /// The columns a break falls between, in the order they are named.
+    /// `flanks`: the columns a break falls between, in the order they are named.
     fn flanks(&self) -> Vec<usize> {
         let last = self.cells.len().saturating_sub(1);
         let mut out = Vec::new();
@@ -244,9 +244,8 @@ impl Row<'_> {
     }
 }
 
-/// How a row states its figures: what each bar states, line by line, whether
-/// each stands inside its own bar's head, the one size every figure is set at,
-/// and the air the head of the band keeps for figures over the tallest bars.
+/// `Figures`: what each bar states, line by line, whether each stands inside its own bar's head,
+/// the one size every figure is set at, and the air the band's head keeps over the tallest bars.
 struct Figures {
     said: Vec<Vec<String>>,
     inside: Vec<bool>,
@@ -254,17 +253,17 @@ struct Figures {
     head: f32,
 }
 
-/// Whether a bar `h` tall holds `lines` lines with [`INSET`] round them.
+/// `holds`: whether a bar `h` tall holds `lines` lines with [`INSET`] round them.
 fn holds(h: f32, lines: usize) -> bool {
     lines > 0 && h >= LINE * lines as f32 + INSET * 2.0
 }
 
-/// Whether `air` over a bar's head holds `lines` lines standing there.
+/// `clears`: whether `air` over a bar's head holds `lines` lines standing there.
 fn clears(air: f32, lines: usize) -> bool {
     lines > 0 && air >= LINE * lines as f32 + INSET / 2.0
 }
 
-/// How tall each of `values` stands in a plot `plot` high, `max` at the top.
+/// `heights`: how tall each of `values` stands in a plot `plot` high, `max` at the top.
 fn heights(values: &[i64], max: i64, plot: f32) -> Vec<f32> {
     values
         .iter()
@@ -385,9 +384,9 @@ fn thinned(row: &Row, tall: &[f32], h: f32, rows: &[Vec<String>]) -> Option<Figu
     None
 }
 
-/// The width each figure of `said` has: its bar's own where `inside`, a cut's
-/// own column for its run, else the run of cells to the nearest figure either
-/// side, short of any bar at `heights` standing taller than its foot.
+/// `rooms`: the width each figure of `said` has: its bar's own where `inside`, a cut's column for
+/// its run, else the cells to the nearest figure either side, short of any bar at `heights`
+/// standing taller than its foot.
 fn rooms(row: &Row, said: &[Vec<String>], inside: &[bool], heights: &[f32]) -> Vec<f32> {
     let stated: Vec<usize> = (0..said.len()).filter(|at| !said[*at].is_empty()).collect();
     said.iter()
@@ -411,9 +410,9 @@ fn rooms(row: &Row, said: &[Vec<String>], inside: &[bool], heights: &[f32]) -> V
         .collect()
 }
 
-/// The widest figure bar `at` carries over its head clear of every bar at
-/// `heights` standing taller than the figure's foot, centred as [`bars`]
-/// centres it; `None` where no bar beside it stands that tall.
+/// `clear_of_bars`: the widest figure bar `at` carries over its head clear of every bar at
+/// `heights` taller than the figure's foot, centred as [`bars`] centres it; `None` where no bar
+/// beside it stands that tall.
 fn clear_of_bars(row: &Row, heights: &[f32], at: usize) -> Option<f32> {
     let foot = heights[at] + INSET / 2.0;
     let left = (0..at).rev().find(|j| heights[*j] > foot);
@@ -435,9 +434,9 @@ fn clear_of_bars(row: &Row, heights: &[f32], at: usize) -> Option<f32> {
     Some(widest.max(0.0))
 }
 
-/// The size `said` is set at, as `chrome::shrink_to_fit` takes it down from
-/// [`FIGURE_PX`] to no less than [`FIGURE_FLOOR`], and whether every line
-/// lands inside the `room` its own bar has at that size.
+/// `sized`: the size `said` is set at, `chrome::shrink_to_fit` taking it from [`FIGURE_PX`] to no
+/// less than [`FIGURE_FLOOR`], and whether every line lands inside the `room` its own bar has at
+/// that size.
 fn sized(said: &[Vec<String>], room: &dyn Fn(usize) -> f32) -> (f32, bool) {
     let (lines, at): (Vec<&str>, Vec<usize>) = said
         .iter()
@@ -458,8 +457,8 @@ fn sized(said: &[Vec<String>], room: &dyn Fn(usize) -> f32) -> (f32, bool) {
     (px, fits)
 }
 
-/// The ink a figure inside a bar of `fill` reads in: `look.card`, or `look.ink`
-/// where that stands further off `fill`.
+/// `on`: the ink a figure inside a bar of `fill` reads in: `look.card`, or `look.ink` where that
+/// stands further off `fill`.
 fn on(fill: [u8; 3], look: &Look) -> [u8; 3] {
     let luma = |rgb: [u8; 3]| {
         let [r, g, b] = rgb.map(|c| {
@@ -479,9 +478,9 @@ fn on(fill: [u8; 3], look: &Look) -> [u8; 3] {
     }
 }
 
-/// Where a box `w` wide opens inside the cell at `x`, `cell` wide, clear by
-/// `air` of every box in `taken` between `top` and `bottom`: centred where that
-/// is clear, else flush with either edge, else nowhere.
+/// `clear_in`: where a box `w` wide opens inside the cell at `x`, `cell` wide, clear by `air` of
+/// every box in `taken` between `top` and `bottom`: centred where that is clear, else flush with
+/// either edge, else nowhere.
 fn clear_in(
     (x, cell): (f32, f32),
     w: f32,
@@ -505,9 +504,9 @@ fn clear_in(
         .find(|at| clear(*at))
 }
 
-/// Draws `values` as `charts::columns` does: bars [`Row::bar`] wide on the foot
-/// of a band `top` down and `h` tall, in `fill` with `tip` on hover, each figure
-/// of `rows` where [`settle`] sets it, and each cut's run over its mark.
+/// `bars`: `values` as `charts::columns` draws them: bars [`Row::bar`] wide on the foot of a band
+/// `top` down and `h` tall, in `fill` with `tip` on hover, each figure of `rows` where [`settle`]
+/// sets it, and each cut's run over its mark.
 #[allow(clippy::too_many_arguments)]
 fn bars(
     svg: &mut String,
@@ -598,9 +597,9 @@ fn bars(
     }
 }
 
-/// Names the axis at baseline `y` as `charts::named` does: from the right, one
-/// column in `every` and the last, each [`INSET`] clear of the next; a cut goes
-/// unnamed, and the columns either side of it are named first.
+/// `names`: the axis at baseline `y` named as `charts::named` names it: from the right, one column
+/// in `every` and the last, each [`INSET`] clear of the next; a cut unnamed, the columns either
+/// side of it named first.
 fn names(
     svg: &mut String,
     row: &Row,
@@ -677,8 +676,8 @@ fn names(
     }
 }
 
-/// Draws `fold` as [`columns`]: each bar states its time as
-/// `alltime::duration_rows` sets it, and the busiest stands in the mark.
+/// `fold`: `fold` drawn as [`columns`]: each bar states its time as `alltime::duration_rows` sets
+/// it, and the busiest stands in the mark.
 pub fn fold(
     fold: &Fold,
     axis: &[String],
@@ -701,9 +700,8 @@ pub fn fold(
     )
 }
 
-/// What a fold's heading states beside its name, as the Kindle's
-/// `alltime::band` heads one: `each`, then `s.most` and the bucket of `axis`
-/// that is fullest, where one is.
+/// `stated`: what a fold's heading states beside its name, as the Kindle's `alltime::band` heads
+/// one: `each`, then `s.most` and the fullest bucket of `axis`, where one is.
 pub fn stated(fold: &Fold, axis: &[String], each: String, s: &Strings) -> String {
     match fold.busiest {
         Some(at) => format!("{each} · {} {}", s.most, axis[at]),
@@ -899,16 +897,16 @@ fn even_cells(count: usize, gap: f32, width: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// One reading of a book, `from` to `to`, cut by `book_graphs::cut_to` and laid
-/// across `width` as the Kindle's `Strip` lays it: a cut stating its run as wide
-/// as `book_graphs::labelled` makes it, every other column one width.
+/// `BookStrip`: one reading of a book, `from` to `to`, cut by `book_graphs::cut_to` and laid across
+/// `width` as the Kindle's `Strip` lays it: a cut stating its run as wide as
+/// `book_graphs::labelled` makes it, every other column one width.
 pub struct BookStrip {
     pub from: i64,
     pub to: i64,
     pub values: Vec<i64>,
     pub edges: Vec<i64>,
     pub breaks: Vec<usize>,
-    /// What each break states, empty where `book_graphs::labelled` states nothing.
+    /// `said`: what each break states, empty where `book_graphs::labelled` states nothing.
     pub said: Vec<String>,
     pub grain: book_graphs::Grain,
     pub year: bool,
@@ -991,8 +989,8 @@ impl BookStrip {
         }
     }
 
-    /// Draws the axis at `axis`: two slashes over each cut, and one column in
-    /// a quarter of them named by [`names`].
+    /// `axis`: the axis at `axis`: two slashes over each cut, and one column in a quarter of them
+    /// named by [`names`].
     fn axis(&self, svg: &mut String, axis: f32, s: &Strings, look: &Look) {
         for column in &self.breaks {
             let (x, w) = self.cells[*column];
@@ -1023,9 +1021,9 @@ impl BookStrip {
     }
 }
 
-/// Draws the seconds of each column of the reading as the Kindle's Graphs tab
-/// draws the days: [`bars`] in the book's `tone` that state their time as
-/// `alltime::duration_rows` sets it, over the strip's own axis.
+/// `book_days`: the seconds of each column of the reading as the Kindle's Graphs tab draws the
+/// days: [`bars`] in the book's `tone` stating their time as `alltime::duration_rows` sets it,
+/// over the strip's own axis.
 pub fn book_days(strip: &BookStrip, s: &Strings, look: &Look, tone: [u8; 3]) -> String {
     let (band, foot) = (150.0, 24.0);
     let mut svg = open(strip.width, band + foot);
@@ -1180,17 +1178,17 @@ fn clock(secs: i64) -> String {
     format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60)
 }
 
-/// The width a stretch draws at where its own is less: a line at its moment.
+/// `MOMENT`: the width a stretch draws at where its own is less: a line at its moment.
 const MOMENT: f32 = 2.0;
 
-/// Where `secs` into a day stands across `width`.
+/// `hour_x`: where `secs` into a day stands across `width`.
 fn hour_x(secs: i64, width: f32) -> f32 {
     width * secs.clamp(0, 86_400) as f32 / 86_400.0
 }
 
-/// One day's reading along its twenty-four hours, as `charts::timeline` draws
-/// it: a block for each stretch `Stats::day_blocks` holds, [`MOMENT`] at the
-/// least, the hours named every six, each block's times its `<title>`.
+/// `timeline`: one day's reading along its twenty-four hours, as `charts::timeline` draws it: a
+/// block for each stretch `Stats::day_blocks` holds, [`MOMENT`] at the least, the hours named
+/// every six, each block's times its `<title>`.
 pub fn timeline(blocks: &[(i64, i64)], look: &Look, width: f32, s: &Strings) -> String {
     let (strip, axis) = (34.0, 18.0);
     let mut svg = open(width, strip + axis);
@@ -1235,9 +1233,8 @@ pub fn timeline(blocks: &[(i64, i64)], look: &Look, width: f32, s: &Strings) -> 
     svg
 }
 
-/// One book's stretches of a day across the same twenty-four hours as
-/// [`timeline`], [`MOMENT`] at the least, in the book's `tone`, over a track
-/// the width of the day.
+/// `spans`: one book's stretches of a day across the twenty-four hours of [`timeline`],
+/// [`MOMENT`] at the least, in the book's `tone`, over a track the width of the day.
 pub fn spans(blocks: &[(i64, i64)], look: &Look, tone: [u8; 3], width: f32) -> String {
     let mut svg = open(width, 8.0);
     let _ = write!(
@@ -1260,9 +1257,9 @@ pub fn spans(blocks: &[(i64, i64)], look: &Look, tone: [u8; 3], width: f32) -> S
     svg
 }
 
-/// The week opening on `first`, as `rhythm::week_columns` draws it: each day's
-/// name over a bar against the busiest day, its figure over it and its hours
-/// cut into its foot; `link` opens each day with reading.
+/// `week`: the week opening on `first`, as `rhythm::week_columns` draws it: each day's name over a
+/// bar against the busiest day, its figure over it and its hours cut into its foot; `link` opens
+/// each day with reading.
 #[allow(clippy::too_many_arguments)]
 pub fn week(
     stats: &Stats,
@@ -1363,7 +1360,7 @@ pub fn week(
     svg
 }
 
-/// How many books a day of a month names in lanes, the rest counted in `+n`.
+/// `LANES`: how many books a day of a month names in lanes, the rest counted in `+n`.
 const LANES: usize = 4;
 
 /// `text` as it stands inside `room` at `px`, which [`char_wide`] measures:
@@ -1391,9 +1388,9 @@ fn wash([r, g, b]: [u8; 3]) -> [u8; 3] {
     [lift(r), lift(g), lift(b)]
 }
 
-/// The month opening on `first`, as `rhythm::month_grid` draws it: each cell
-/// its date, total and level, its books in lanes off `charts::lanes` and its
-/// hours along its foot; `link` opens each day with reading.
+/// `month`: the month opening on `first`, as `rhythm::month_grid` draws it: each cell its date,
+/// total and level, its books in lanes off `charts::lanes` and its hours along its foot; `link`
+/// opens each day with reading.
 #[allow(clippy::too_many_arguments)]
 pub fn month(
     stats: &Stats,

@@ -1,12 +1,10 @@
-//! Proleptic Gregorian date arithmetic on a day count from 1970-01-01. Every
-//! stored instant is Kindle-local wall clock with no zone on it. A day the
-//! clock moved on holds 23 or 25 hours.
+//! `date`: proleptic Gregorian dates as a day count from 1970-01-01, each `YYYY-MM-DDTHH:MM:SS`
+//! stamp in Kindle-local wall clock with no zone, a day the clock moved on 23 or 25 hours long.
 
-use crate::lang::Strings;
+use crate::lang::{DateOrder, Strings};
 use crate::settings::WeekStart;
 
-/// `(year, month, day)` as days since 1970-01-01, negative before it. Howard
-/// Hinnant's `days_from_civil`, shifted to the Unix epoch.
+/// `days_from_civil`: `(y, m, d)` as days since 1970-01-01, negative before it.
 pub const fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = y - if m <= 2 { 1 } else { 0 };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -16,7 +14,7 @@ pub const fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// The inverse: a day count back to `(year, month, day)`.
+/// `civil_from_days`: the day count `z` back to `(year, month, day)`.
 pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -30,7 +28,7 @@ pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (y + if m <= 2 { 1 } else { 0 }, m, d)
 }
 
-/// Whether `(y, m, d)` names a day that exists.
+/// `is_valid`: whether `(y, m, d)` names a day that exists.
 pub fn is_valid(y: i64, m: i64, d: i64) -> bool {
     (1..=12).contains(&m) && d >= 1 && d <= days_in_month(y, m)
 }
@@ -49,12 +47,12 @@ pub fn days_in_month(y: i64, m: i64) -> i64 {
     }
 }
 
-/// 0 = Monday through 6 = Sunday. 1970-01-01 was a Thursday.
+/// `weekday`: 0 for Monday through 6 for Sunday, day 0 (1970-01-01) a Thursday.
 pub fn weekday(days: i64) -> usize {
     (days + 3).rem_euclid(7) as usize
 }
 
-/// A `YYYY-MM-DD` key back to a day count, or `None` when it names no day.
+/// `parse_day`: the `YYYY-MM-DD` `key` as a day count, `None` where it names no day.
 pub fn parse_day(key: &str) -> Option<i64> {
     let b = key.as_bytes();
     if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
@@ -66,12 +64,12 @@ pub fn parse_day(key: &str) -> Option<i64> {
     is_valid(y, m, d).then(|| days_from_civil(y, m, d))
 }
 
-/// The day part of a `YYYY-MM-DDTHH:MM:SS` instant.
+/// `day_of`: the `YYYY-MM-DD` part of the instant `at`.
 pub fn day_of(at: &str) -> &str {
     at.get(..10).unwrap_or(at)
 }
 
-/// Seconds into the day of a `YYYY-MM-DDTHH:MM:SS` instant.
+/// `secs_of`: the seconds into its day of the `YYYY-MM-DDTHH:MM:SS` instant `at`.
 pub fn secs_of(at: &str) -> i64 {
     let Some(clock) = at.get(11..19) else {
         return 0;
@@ -80,31 +78,29 @@ pub fn secs_of(at: &str) -> i64 {
     n(0..2) * 3600 + n(3..5) * 60 + n(6..8)
 }
 
-/// The local clock, as `(day count, seconds into the day)`. Every stamp in
-/// the log is local wall clock with no zone on it.
+/// `now`: the local clock as `(day count, seconds into the day)`.
 pub fn now() -> (i64, i64) {
     local_of(epoch_now()).unwrap_or((0, 0))
 }
 
-/// The clock as an epoch second, the form [`crate::zone`] takes.
+/// `epoch_now`: the clock as an epoch second, the form [`crate::zone`] takes.
 pub fn epoch_now() -> i64 {
-    // SAFETY: `time` takes a null pointer and answers the clock.
+    // SAFETY: `libc::time` takes a null pointer and answers the clock.
     unsafe { libc::time(std::ptr::null_mut()) as i64 }
 }
 
-/// The days [`local_at`] answers on. An epoch second landing outside them
-/// names none.
+/// `FIRST_DAY` to `LAST_DAY`: the days [`local_at`] names, an epoch second outside them none.
 const FIRST_DAY: i64 = days_from_civil(1900, 1, 1);
 const LAST_DAY: i64 = days_from_civil(9999, 12, 31);
 
-/// An epoch second as `(day count, seconds into the day)` on the Kindle's own
-/// clock, through the zone file [`crate::zone`] reads.
+/// `local_of`: `epoch` as `(day count, seconds into the day)` on the Kindle's own clock, through
+/// the zone file [`crate::zone`] reads.
 pub fn local_of(epoch: i64) -> Option<(i64, i64)> {
     local_at(epoch, crate::zone::offset_at(epoch))
 }
 
-/// [`local_of`] with `offset` supplied. An `offset` of `None` names a Kindle
-/// keeping no zone file [`crate::zone`] reads.
+/// `local_at`: [`local_of`] with `offset` supplied, `None` where the Kindle keeps no zone file
+/// [`crate::zone`] reads.
 pub fn local_at(epoch: i64, offset: Option<i64>) -> Option<(i64, i64)> {
     let (days, secs) = match offset {
         Some(offset) => {
@@ -118,15 +114,12 @@ pub fn local_at(epoch: i64, offset: Option<i64>) -> Option<(i64, i64)> {
         .then_some((days, secs))
 }
 
-/// [`local_of`] through `libc::localtime_r`, which takes the zone from the
-/// process environment.
+/// `libc_local_of`: [`local_of`] through `libc::localtime_r`, its zone the process environment's.
 fn libc_local_of(epoch: i64) -> Option<(i64, i64)> {
-    // SAFETY: `localtime_r` fills a caller-owned `tm` and takes the zone from
-    // the process environment. No pointer outlives the call.
+    // SAFETY: `localtime_r` fills the caller-owned `tm`; no pointer outlives the call.
     unsafe {
-        // `time_t` is 32 bits on the Kindle and 64 on the host: `clock` takes
-        // its width from the call. An `epoch` too wide names no day, never a
-        // wrapped one.
+        // `clock`: `epoch` at `time_t`'s width, 32 bits on the Kindle and 64 on the host; `None`
+        // where `epoch` overflows it.
         let clock = epoch as _;
         #[allow(clippy::unnecessary_cast)]
         if clock as i64 != epoch {
@@ -160,61 +153,62 @@ pub fn stamp(days: i64, secs: i64) -> String {
     )
 }
 
-/// "Aug 9", or `9月9日` where `s.date_ymd`.
+/// `short_day`: "Aug 9", "9. Aug" or "8月9日", in the order `s.dates` runs.
 pub fn short_day(days: i64, s: &Strings) -> String {
     let (_, m, d) = civil_from_days(days);
     let month = s.months_short[(m - 1).clamp(0, 11) as usize];
-    match s.date_ymd {
-        true => format!("{month}{d}日"),
-        false => format!("{month} {d}"),
+    match s.dates {
+        DateOrder::MonthDay => format!("{month} {d}"),
+        DateOrder::DayMonth => format!("{d}. {month}"),
+        DateOrder::YearMonthDay => format!("{month}{d}日"),
     }
 }
 
-/// "Aug 9, 2026", or "2026年8月9日" — [`short_day`] placed in its year.
+/// `year_day`: [`short_day`] placed in its year: "Aug 9, 2026", "9. Aug 2026" or "2026年8月9日".
 pub fn year_day(days: i64, s: &Strings) -> String {
     let (y, m, d) = civil_from_days(days);
     let month = s.months_short[(m - 1).clamp(0, 11) as usize];
-    match s.date_ymd {
-        true => format!("{y}年{month}{d}日"),
-        false => format!("{month} {d}, {y}"),
+    match s.dates {
+        DateOrder::MonthDay => format!("{month} {d}, {y}"),
+        DateOrder::DayMonth => format!("{d}. {month} {y}"),
+        DateOrder::YearMonthDay => format!("{y}年{month}{d}日"),
     }
 }
 
-/// "Sun, 9 August 2026", or "2026年8月9日 日".
+/// `long_day`: "Sun, 9 August 2026", "So, 9. August 2026" or "2026年8月9日 日".
 pub fn long_day(days: i64, s: &Strings) -> String {
     let (y, m, d) = civil_from_days(days);
     let weekday = s.weekdays_short[weekday(days)];
     let at = (m - 1).clamp(0, 11) as usize;
-    match s.date_ymd {
-        true => format!("{y}年{}{d}日 {weekday}", s.months_short[at]),
-        false => format!("{weekday}, {d} {} {y}", s.months[at]),
+    match s.dates {
+        DateOrder::MonthDay => format!("{weekday}, {d} {} {y}", s.months[at]),
+        DateOrder::DayMonth => format!("{weekday}, {d}. {} {y}", s.months[at]),
+        DateOrder::YearMonthDay => format!("{y}年{}{d}日 {weekday}", s.months_short[at]),
     }
 }
 
-/// "August 2026", or "2026年8月".
+/// `month_name`: "August 2026", or "2026年8月" where `s.dates` runs year first.
 pub fn month_name(year: i64, month: i64, s: &Strings) -> String {
     let at = (month - 1).clamp(0, 11) as usize;
-    match s.date_ymd {
-        true => format!("{year}年{}", s.months_short[at]),
-        false => format!("{} {year}", s.months[at]),
+    match s.dates {
+        DateOrder::YearMonthDay => format!("{year}年{}", s.months_short[at]),
+        DateOrder::MonthDay | DateOrder::DayMonth => format!("{} {year}", s.months[at]),
     }
 }
 
-/// The week `day` falls in: the year that owns it, and its number from one. A
-/// week belongs to the year holding four of its seven days, taken from the
-/// week's own fourth day.
+/// `week_of_year`: the year owning the week `day` falls in, the year holding that week's fourth
+/// day, and the week's number in it from one.
 pub fn week_of_year(day: i64, week: WeekStart) -> (i64, i64) {
     let opens = |d: i64| d - week.column_of(weekday(d)) as i64;
     let first = opens(day);
     let (year, _, _) = civil_from_days(first + 3);
-    // Week one is the first whose fourth day is in the year, which is the
-    // week the year's own fourth day falls in.
+    // `one`: the first day of week one, the week holding the year's fourth day.
     let one = opens(days_from_civil(year, 1, 1) + 3);
     (year, (first - one) / 7 + 1)
 }
 
-/// `day` moved `by` months. A date the shorter month has no room for lands on
-/// the last of it: stepping back from 31 March reaches the end of February.
+/// `shift_months`: `day` moved `by` months, a day past a shorter month's end on its last: 31
+/// March back one is the end of February.
 pub fn shift_months(day: i64, by: i64) -> i64 {
     let (y, m, d) = civil_from_days(day);
     let months = y * 12 + (m - 1) + by;
@@ -252,7 +246,7 @@ pub fn duration(secs: i64, s: &Strings) -> String {
     }
 }
 
-/// Whole hours past `24 * 3600`, and [`duration`] below that.
+/// `duration_coarse`: whole hours from `24 * 3600` up, [`duration`] below it.
 pub fn duration_coarse(secs: i64, s: &Strings) -> String {
     if secs < 24 * 3600 {
         return duration(secs, s);
@@ -274,7 +268,7 @@ pub fn duration_tight(secs: i64, s: &Strings) -> String {
     }
 }
 
-/// Word counts read as "1.2M", "48k", "812".
+/// `words`: the count `n` as "1.2M", "48k" or "812".
 pub fn words(n: i64) -> String {
     match n {
         n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1_000_000.0),
@@ -306,8 +300,7 @@ mod tests {
         // 7260 is +02:01, an offset off the quarter hour.
         assert_eq!(local_at(noon, Some(7260)), Some((day, 13 * 3600 + 60)));
         assert_eq!(local_at(noon, Some(0)), Some((day, 11 * 3600)));
-        // An offset that carries the instant into the next day, and one that
-        // carries it back into the day before.
+        // `14 * 3600` carries `noon` into the next day, `-12 * 3600` back into the one before.
         assert_eq!(local_at(noon, Some(14 * 3600)), Some((day + 1, 3600)));
         assert_eq!(local_at(noon, Some(-12 * 3600)), Some((day - 1, 23 * 3600)));
     }
@@ -316,8 +309,7 @@ mod tests {
     fn an_instant_outside_the_calendar_names_no_day() {
         assert!(local_of(i64::MAX).is_none());
         assert!(local_of(i64::MIN).is_none());
-        // The edges: a day either side of `FIRST_DAY..=LAST_DAY` is out and
-        // the middle is in.
+        // `FIRST_DAY..=LAST_DAY`: a day either side of it out, one inside it in.
         assert!(local_of(days_from_civil(1899, 12, 30) * 86_400).is_none());
         assert!(local_of(days_from_civil(10_000, 1, 2) * 86_400).is_none());
         assert!(local_of(days_from_civil(2026, 9, 9) * 86_400 + 12 * 3600).is_some());
@@ -334,7 +326,7 @@ mod tests {
 
     use crate::lang::Lang;
 
-    /// English, the `Strings` the assertions below read.
+    /// `en`: English, the `Strings` the assertions read.
     fn en() -> &'static Strings {
         Lang::English.strings()
     }
@@ -431,6 +423,16 @@ mod tests {
     }
 
     #[test]
+    fn a_german_date_runs_day_first() {
+        let day = days_from_civil(2026, 9, 3);
+        let de = Lang::German.strings();
+        assert_eq!(short_day(day, de), "3. Sep");
+        assert_eq!(year_day(day, de), "3. Sep 2026");
+        assert_eq!(long_day(day, de), "Do, 3. September 2026");
+        assert_eq!(month_name(2026, 9, de), "September 2026");
+    }
+
+    #[test]
     fn a_month_step_lands_on_a_day_the_month_has() {
         let end = days_from_civil(2026, 3, 31);
         assert_eq!(shift_months(end, -1), days_from_civil(2026, 2, 28));
@@ -473,8 +475,7 @@ mod tests {
             while day < days_from_civil(2030, 1, 1) {
                 let now = week_of_year(day, week);
                 assert!(now.1 >= 1 && now.1 <= 53, "{now:?} at {day}");
-                // A week is numbered once: the number holds for all seven days
-                // and then steps by one, or the year turns over.
+                // `stepped`: `now` holds for seven days, then steps by one or turns the year.
                 let stepped = now == seen
                     || now == (seen.0, seen.1 + 1)
                     || (now.0 == seen.0 + 1 && now.1 == 1);

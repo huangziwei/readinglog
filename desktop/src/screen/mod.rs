@@ -367,7 +367,7 @@ pub struct Shown {
     pub own: Vec<(String, String)>,
     /// `linked`: the values the workspace's `l` rows and its books' metadata make.
     pub linked: crate::metadata::links::Links,
-    /// `paper`: each Kindle's paper books and sittings, its `p` and `q` rows, by its cut serial.
+    /// `paper`: by cut serial, each Kindle's record and any holding paper books, those not laid in.
     pub paper: Vec<(String, Record)>,
 }
 
@@ -383,15 +383,8 @@ impl Shown {
         let paper: Vec<(String, Record)> = sources
             .iter()
             .zip(&serials)
-            .filter(|(s, _)| !s.record.paper_books.is_empty())
-            .map(|(s, serial)| {
-                let rows = Record {
-                    paper_books: s.record.paper_books.clone(),
-                    paper_sittings: s.record.paper_sittings.clone(),
-                    ..Record::default()
-                };
-                (serial.clone(), rows)
-            })
+            .filter(|(s, _)| s.serial.is_some() || !s.record.paper_books.is_empty())
+            .map(|(s, serial)| (serial.clone(), s.record.clone()))
             .collect();
         let mut corrected = HashSet::new();
         let mut written = HashMap::new();
@@ -778,17 +771,29 @@ impl Ctx<'_> {
             .map_or("", String::as_str)
     }
 
-    /// `paper_of`: the paper book at `at` as its Kindle's `p` row states it, with that Kindle's
-    /// paper rows; `None` for a Kindle book.
+    /// `paper_of`: the paper book at `at`, or the one joined to the Kindle book at `at`, as its
+    /// Kindle's `p` row states it, with that Kindle's record; `None` for a Kindle book read on the
+    /// Kindle alone.
     fn paper_of(&self, at: usize) -> Option<(&Record, &readinglog_native::paper::PaperBook)> {
         let book = &self.stats.books[at];
-        if !book.is_paper() {
-            return None;
-        }
-        let serial = self.serial(at);
         let key = crate::kindles::key_origin(&book.cde_key).1;
-        let (_, rows) = self.paper.iter().find(|(held, _)| held == serial)?;
-        Some((rows, rows.paper_keyed(key)?))
+        let rows = self.rows_of(at)?;
+        match book.is_paper() {
+            true => Some((rows, rows.paper_keyed(key)?)),
+            false => rows
+                .paper_copy_of(key)
+                .filter(|copy| rows.joined(copy))
+                .map(|copy| (rows, copy)),
+        }
+    }
+
+    /// `rows_of`: the record of the Kindle the book at `at` is from, as its rows stand.
+    fn rows_of(&self, at: usize) -> Option<&Record> {
+        let serial = self.serial(at);
+        self.paper
+            .iter()
+            .find(|(held, _)| held == serial)
+            .map(|(_, rows)| rows)
     }
 
     /// `kindle`: the Kindle the book at `at` is from, where `kindles` names one.
@@ -1957,9 +1962,108 @@ mod tests {
             main.contains("READ THROUGH<span class=\"said\">2</span>"),
             "{main}"
         );
-        // `kindle`: a Kindle book's page, its meter standing alone.
+        // `kindle`: a Kindle book's page, its meter beside Read on Paper… alone.
         let kindle = page("/book/B1");
-        assert!(kindle.contains("<div class=\"meter\">") && !kindle.contains("class=\"standing\""));
+        assert_eq!(
+            marks(&kindle),
+            "<button type=\"button\" class=\"chip\" data-act=\"read-on-paper\">Read on Paper…</button>"
+        );
+    }
+
+    #[test]
+    fn a_kindle_book_read_on_paper_too_draws_the_paper_part_and_its_editor_separates_it() {
+        let ws = Workspace::create(&scratch("screen-paper-copy")).unwrap();
+        record_of(
+            vec![book(100, "B1", "A Kindle Book")],
+            vec![sitting("2026-09-01T09:00:00", 100, 600)],
+        )
+        .save(&ws.kindle_dir("G000K1").join(crate::workspace::RECORD))
+        .unwrap();
+        for (title, pages) in [("Another", 90), ("A Kindle Book", 120)] {
+            let new = crate::paper::NewBook {
+                title: title.into(),
+                author: String::new(),
+                pages,
+                cover: None,
+            };
+            crate::paper::add_book(&ws, "", &new).unwrap();
+        }
+        let shown = || Shown::of(&ws, clock()).unwrap();
+        let page = |route: &str| {
+            render(
+                Some(&shown()),
+                &ws,
+                &Route::parse(route),
+                1072.0,
+                Covers::Files,
+                None,
+            )
+            .main
+        };
+        let added = |title: &str| {
+            shown().paper[0]
+                .1
+                .paper_books
+                .iter()
+                .find(|b| b.title == title)
+                .unwrap()
+                .added
+                .clone()
+        };
+        let (same, another) = (added("A Kindle Book"), added("Another"));
+
+        // `papercopy`: the card Read on Paper… opens, the paper book titled as this one first.
+        let main = page("/book/B1");
+        let card = main.split_once("data-paper-copy").unwrap().1;
+        assert!(card.starts_with(" data-kindle=\"G000K1\" data-key=\"B1\" hidden>"));
+        let (first, second) = (
+            card.find(&format!("data-join=\"{same}\"")).unwrap(),
+            card.find(&format!("data-join=\"{another}\"")).unwrap(),
+        );
+        assert!(first < second, "{card}");
+        assert_eq!(shown().stats.books.len(), 3);
+
+        crate::paper::join(&ws, "", &same, "B1").unwrap();
+        let read = crate::paper::Read {
+            day: "2026-10-01".into(),
+            from: "21:00".into(),
+            to: "22:00".into(),
+            from_page: 0,
+            to_page: 30,
+        };
+        crate::paper::log(&ws, "", &same, &read).unwrap();
+        let typed = crate::paper::Passage {
+            page: "12".into(),
+            words: "Words read on paper.".into(),
+        };
+        let made = crate::paper::highlight(&ws, "", &same, &typed).unwrap();
+        assert_eq!(shown().stats.books.len(), 2, "one book read on both");
+        let main = page("/book/B1");
+        assert!(!main.contains("data-act=\"read-on-paper\""), "{main}");
+        assert!(main.contains(&format!(
+            "<div class=\"paper\" data-kindle=\"G000K1\" data-added=\"{same}\">"
+        )));
+        assert!(main.contains("<h2><span>Sittings on Paper<span class=\"count\">1</span>"));
+        assert!(
+            main.contains("<b>25%</b>"),
+            "where the newest sitting, on paper, left it"
+        );
+        assert!(main.contains(&format!("data-made=\"{made}\" data-page=\"12\">")));
+        assert!(main.contains("data-act=\"add-highlight\""));
+        // `paper::editing` and `paper::deleting`: the pages, and Separate in Delete's place.
+        assert!(main.contains(&format!(
+            "<div class=\"paperedit\" data-paper-edit data-kindle=\"G000K1\" data-added=\"{same}\">"
+        )));
+        assert!(main.contains("data-act=\"separate-paper\">Separate the Paper Book…</button>"));
+        assert!(!main.contains("data-act=\"delete-paper\""));
+        assert!(!main.contains("remove-paper-cover") && !main.contains("id=\"uncovered\""));
+        // `marks`: Mark Finished for the reading the two share.
+        assert!(main.contains("data-act=\"mark-paper\" data-finished"));
+
+        crate::paper::separate(&ws, "", &same).unwrap();
+        let main = page("/book/B1");
+        assert!(main.contains("data-act=\"read-on-paper\"") && !main.contains("class=\"paper\""));
+        assert_eq!(shown().stats.books.len(), 3);
     }
 
     #[test]
@@ -2552,6 +2656,42 @@ mod tests {
         record.highlights.push(note);
         record.save(&ws.record_dir()).unwrap();
         ws
+    }
+
+    #[test]
+    fn a_german_day_strip_names_every_day_between_its_cuts() {
+        let mut ws = Workspace::create(&scratch("screen-german-days")).unwrap();
+        ws.config.language = "de".into();
+        let days = [
+            "06-03", "06-27", "07-09", "07-30", "08-02", "08-04", "08-07", "08-11", "08-15",
+            "08-21",
+        ];
+        let sittings = days
+            .iter()
+            .map(|day| sitting(&format!("2026-{day}T09:00:00"), 100, 1800))
+            .collect();
+        record_of(vec![book(100, "B1", "A Map of Small Rivers")], sittings)
+            .save(&ws.record_dir())
+            .unwrap();
+        let shown = Shown::of(&ws, clock()).unwrap();
+        let route = Route::parse("/book/B1");
+        let (window, sidebar) = (1240.0, 208.0);
+        let page = render(
+            Some(&shown),
+            &ws,
+            &route,
+            window - sidebar,
+            Covers::Files,
+            None,
+        )
+        .main;
+        let named = [
+            "3. Jun", "27. Jun", "9. Jul", "30. Jul", "2. Aug", "4. Aug", "7. Aug", "11. Aug",
+            "15. Aug", "21. Aug",
+        ];
+        for name in named {
+            assert!(page.contains(&format!(">{name}</text>")), "{name}");
+        }
     }
 
     fn drawn(ws: &Workspace, route: &str) -> String {

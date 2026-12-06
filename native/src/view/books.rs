@@ -478,6 +478,7 @@ mod tests {
                 // `FINISHED_PERCENT`: the mark the record puts on progress read through.
                 finished: *percent >= crate::record::FINISHED_PERCENT,
                 restarted_on: Vec::new(),
+                through_on_paper: false,
                 title: format!("Book {at}"),
                 author: String::new(),
                 thumbnail: String::new(),
@@ -489,6 +490,7 @@ mod tests {
                 counted_seconds: 0,
                 paged_seconds: 0,
                 awake_seconds: 0,
+                paper_seconds: 0,
                 sittings: 1,
                 page_turns: 0,
                 words: 0,

@@ -97,9 +97,15 @@ fn controls_bottom(read: &[Rect]) -> i32 {
     read.iter().map(Rect::bottom).max().unwrap_or(0)
 }
 
+/// `resets`: whether the reset control stands under `book`'s bar: only where `book.paper_seconds`
+/// is 0.
+fn resets(book: &BookStat) -> bool {
+    book.paper_seconds == 0
+}
+
 /// `open_height`: the band the controls take, the gap above them included, at least one
-/// [`chrome::chip_height`] tall, the reset control's own; none on a paper book, whose data the
-/// desktop keeps.
+/// [`chrome::chip_height`] tall where [`resets`] holds; 0 on a paper book or where no control
+/// stands.
 fn open_height(
     text: &mut TextRenderer,
     theme: &Theme,
@@ -112,8 +118,14 @@ fn open_height(
     }
     let width = chrome::content_box(theme).w;
     let read = controls_split(text, theme, script, width, control_labels(book, s));
-    let foot = controls_bottom(&read).max(chrome::chip_height(theme));
-    theme.gap * 2 + foot
+    let foot = match resets(book) {
+        true => controls_bottom(&read).max(chrome::chip_height(theme)),
+        false => controls_bottom(&read),
+    };
+    match foot {
+        0 => 0,
+        foot => theme.gap * 2 + foot,
+    }
 }
 
 /// `reset_box`: where the reset control sits: against the right edge of the last row the reading
@@ -521,7 +533,8 @@ fn heading(cx: &mut Ctx, area: Rect, book: &BookStat, index: usize) {
 }
 
 /// `controls`: the controls under the progress bar: the reading pair from the left at the places
-/// [`controls_split`] put them, and the reset control against the right edge.
+/// [`controls_split`] put them, and the reset control against the right edge where [`resets`]
+/// stands it.
 fn controls(cx: &mut Ctx, band: Rect, book: &BookStat, index: usize) {
     let theme: &Theme = cx.theme;
     let script = cx.ui_script();
@@ -537,6 +550,9 @@ fn controls(cx: &mut Ctx, band: Rect, book: &BookStat, index: usize) {
         cx.hit(hit, box_);
     }
 
+    if !resets(book) {
+        return;
+    }
     let clear = cx.s().clear;
     let box_ = reset_box(cx.text, theme, script, band, cx.s());
     chrome::outlined(cx, box_, clear);
@@ -675,7 +691,7 @@ fn grown(text: &mut TextRenderer, theme: &Theme, author: bool, kinds: usize) -> 
 }
 
 /// `reading_rows`: the rows the reading section states, each its name and its figure, the file's
-/// own last. A paper book states its speed in pages a minute, and neither words nor a file.
+/// own last; a paper book's speed in pages a minute, and neither words nor a file.
 pub fn reading_rows(book: &BookStat, from: StatsFrom, s: &Strings) -> Vec<(&'static str, String)> {
     let mut lines: Vec<(&str, String)> = vec![
         (s.sittings, book.sittings.to_string()),
@@ -853,6 +869,7 @@ mod tests {
             cde_type: "EBOK".into(),
             finished: false,
             restarted_on: Vec::new(),
+            through_on_paper: false,
             title: "A Book".into(),
             author: String::new(),
             thumbnail: String::new(),
@@ -864,6 +881,7 @@ mod tests {
             counted_seconds: 0,
             paged_seconds: paged,
             awake_seconds: awake,
+            paper_seconds: 0,
             sittings: 1,
             page_turns: 0,
             words: 0,
@@ -1186,6 +1204,13 @@ mod tests {
             let script = Script::Unknown;
             assert_eq!(open_height(&mut text, &theme, script, &paper(), en()), 0);
             assert!(open_height(&mut text, &theme, script, &book(600, 0, 0), en()) > 0);
+            // `held`: 300 seconds on paper, no reset control; `on_kindle` and a `location` open it.
+            let mut held = book(600, 0, 0);
+            held.paper_seconds = 300;
+            assert_eq!(open_height(&mut text, &theme, script, &held, en()), 0);
+            held.on_kindle = true;
+            held.location = "/documents/A Book.azw3".into();
+            assert!(open_height(&mut text, &theme, script, &held, en()) > 0);
         }
         assert!(!paper().can_mark() && !paper().can_open());
     }

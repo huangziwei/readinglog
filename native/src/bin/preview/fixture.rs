@@ -315,6 +315,7 @@ pub fn library(last: i64, covers: &Path) -> Record {
             read_state: -1,
             kept: false,
             identified_by: IdentifiedBy::Library,
+            through_on_paper: false,
         });
     }
 
@@ -1069,8 +1070,8 @@ pub fn tagged(mut record: Record) -> Record {
     record
 }
 
-/// `PAPER_READ`: [`papered`]'s sittings: days back from the last day drawn, the minute it opened at,
-/// minutes read, and the pages it opened and closed on. The fourth runs past midnight.
+/// `PAPER_READ`: [`papered`]'s sittings: days back from the last day drawn, the minute each opened
+/// at, minutes read, and the pages it opened and closed on; the fourth runs past midnight.
 const PAPER_READ: [(i64, i64, i64, i64, i64); 8] = [
     (15, 21 * 60 + 10, 45, 0, 40),
     (13, 22 * 60, 55, 40, 95),
@@ -1082,8 +1083,7 @@ const PAPER_READ: [(i64, i64, i64, i64, i64); 8] = [
     (0, 21 * 60 + 30, 45, 360, 405),
 ];
 
-/// `PAPER_COVER`: the stand-in cover slot [`papered`]'s book takes, a tone no [`LIBRARY`] book's
-/// neighbours share.
+/// `PAPER_COVER`: the stand-in cover slot of [`papered`]'s book, a tone no neighbour shares.
 const PAPER_COVER: usize = 15;
 
 /// [`library`] with a book of 432 pages read on paper over the last fortnight, the `p` and `q` rows

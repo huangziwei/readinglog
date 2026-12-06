@@ -19,7 +19,7 @@ pub mod search;
 
 use crate::date;
 use crate::eink::fb::Framebuffer;
-use crate::lang::{Lang, Strings};
+use crate::lang::{DateOrder, Lang, Strings};
 use crate::metadata::By;
 use crate::settings::{Scope, WeekStart};
 use crate::stats::Stats;
@@ -450,15 +450,16 @@ impl Span {
                 );
                 let numbered = format!("{}{no}{}", s.week_no, s.week_no_after);
                 // `from` – `to` and `of`, the week's year, then `numbered`.
-                match s.date_ymd {
-                    true => format!("{of}年 {from} – {to} · {numbered}"),
-                    false => format!("{from} – {to}, {of} · {numbered}"),
+                match s.dates {
+                    DateOrder::MonthDay => format!("{from} – {to}, {of} · {numbered}"),
+                    DateOrder::DayMonth => format!("{from} – {to} {of} · {numbered}"),
+                    DateOrder::YearMonthDay => format!("{of}年 {from} – {to} · {numbered}"),
                 }
             }
             Span::Month => date::month_name(year, month, s),
-            Span::Year => match s.date_ymd {
-                true => format!("{year}年"),
-                false => year.to_string(),
+            Span::Year => match s.dates {
+                DateOrder::YearMonthDay => format!("{year}年"),
+                DateOrder::MonthDay | DateOrder::DayMonth => year.to_string(),
             },
         }
     }
@@ -484,21 +485,23 @@ impl Window {
         let at = (month - 1).clamp(0, 11) as usize;
         match self.span {
             Span::AllTime => s.all_time.to_string(),
-            Span::Year => match s.date_ymd {
-                true => format!("{year}年"),
-                false => year.to_string(),
+            Span::Year => match s.dates {
+                DateOrder::YearMonthDay => format!("{year}年"),
+                DateOrder::MonthDay | DateOrder::DayMonth => year.to_string(),
             },
-            Span::Month => match s.date_ymd {
-                true => format!("{year}年{}", s.months_short[at]),
-                false => format!("{} {year}", s.months_short[at]),
+            Span::Month => match s.dates {
+                DateOrder::YearMonthDay => format!("{year}年{}", s.months_short[at]),
+                DateOrder::MonthDay | DateOrder::DayMonth => {
+                    format!("{} {year}", s.months_short[at])
+                }
             },
             // `Span::Week` is named by `of`, its year, and `numbered`.
             Span::Week => {
                 let (of, no) = date::week_of_year(self.day, week);
                 let numbered = format!("{}{no}{}", s.week_no, s.week_no_after);
-                match s.date_ymd {
-                    true => format!("{of}年{numbered}"),
-                    false => format!("{of} {numbered}"),
+                match s.dates {
+                    DateOrder::YearMonthDay => format!("{of}年{numbered}"),
+                    DateOrder::MonthDay | DateOrder::DayMonth => format!("{of} {numbered}"),
                 }
             }
         }
@@ -1184,6 +1187,15 @@ mod tests {
             assert_eq!(window.days(week), span.days(day, week));
             assert!(window.days(week).contains(&day));
         }
+    }
+
+    #[test]
+    fn a_german_week_names_its_days_day_first() {
+        let (en, de) = (Lang::English.strings(), Lang::German.strings());
+        let week = Span::Week.name(third(), WeekStart::Monday, de);
+        assert_eq!(week, "31. Aug – 6. Sep 2026 · KW 36");
+        assert_eq!(rhythm::day_name(third(), de), "Do 3.");
+        assert_eq!(rhythm::day_name(third(), en), "Thu 3");
     }
 
     #[test]

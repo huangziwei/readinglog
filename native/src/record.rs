@@ -157,6 +157,8 @@ pub struct Book {
     pub kept: bool,
     /// `identified_by`: what identified this book, free to a stronger [`IdentifiedBy`].
     pub identified_by: IdentifiedBy,
+    /// `through_on_paper`: whether [`Record::lay_paper`] found the reading read through on paper.
+    pub through_on_paper: bool,
 }
 
 impl Book {
@@ -1516,7 +1518,7 @@ impl Record {
 
     /// `slot_for`: where [`Self::book_for`]'s answer sits in [`Self::books`]. `extent` answers, and
     /// `key` takes it where `key` reaches the lower [`IdentifiedBy`].
-    fn slot_for(&self, extent: i64, key: Option<&str>) -> Option<usize> {
+    pub(crate) fn slot_for(&self, extent: i64, key: Option<&str>) -> Option<usize> {
         let by_extent = match extent {
             0 => None,
             e => self.slot_at(e),
@@ -2085,6 +2087,7 @@ fn from_witness(extent: i64, title: &str, author: &str, key: &str, by: Identifie
         timer_covered: 0.0,
         kept: false,
         identified_by: by,
+        through_on_paper: false,
     }
 }
 
@@ -2117,6 +2120,7 @@ fn from_sidecar(extent: i64, file: &str) -> Book {
         timer_covered: 0.0,
         kept: false,
         identified_by: IdentifiedBy::Sidecar,
+        through_on_paper: false,
     }
 }
 
@@ -2144,6 +2148,7 @@ fn taken(listed: &library::Book) -> Book {
         timer_covered: 0.0,
         kept: false,
         identified_by: IdentifiedBy::Library,
+        through_on_paper: false,
     };
     book.take_mark(listed.read_state);
     book
@@ -2351,6 +2356,7 @@ fn read_book<'a>(f: &mut impl Iterator<Item = &'a str>) -> Option<Book> {
         kept: next().trim() == "1",
         // `IdentifiedBy::Library` where the row states none; `Record::migrate` picks a sidecar's.
         identified_by: IdentifiedBy::from_stored(next()).unwrap_or_default(),
+        through_on_paper: false,
         // 0 where the row states none, until a pass over the sidecars fills them.
         timer_ms: next().trim().parse().unwrap_or(0),
         timer_words: next().trim().parse().unwrap_or(0),

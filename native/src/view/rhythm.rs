@@ -4,7 +4,7 @@
 
 use crate::date;
 use crate::font::Script;
-use crate::lang::Strings;
+use crate::lang::{DateOrder, Strings};
 use crate::settings::WeekStart;
 use crate::stats::Stats;
 use crate::ui::paint::{self, INK, LIGHT, PALE, Rect, WHITE, WHITE_RGB};
@@ -332,10 +332,15 @@ fn week_columns(cx: &mut Ctx, area: Rect, day: i64, picked: bool) {
     }
 }
 
-/// `day_name`: what a week's column calls its day: the weekday and the day of the month.
+/// `day_name`: what a week's column calls its day: the weekday and the day of the month, "Mo 3."
+/// where `s.dates` runs day first.
 pub fn day_name(day: i64, s: &Strings) -> String {
     let (_, _, dom) = date::civil_from_days(day);
-    format!("{} {dom}", s.weekdays_short[date::weekday(day)])
+    let weekday = s.weekdays_short[date::weekday(day)];
+    match s.dates {
+        DateOrder::DayMonth => format!("{weekday} {dom}."),
+        DateOrder::MonthDay | DateOrder::YearMonthDay => format!("{weekday} {dom}"),
+    }
 }
 
 /// `day_head`: a day's weekday and date, centred over its column.

@@ -1,6 +1,6 @@
-//! `p`, `q` and `h` rows: a book read on paper, one sitting in it and one passage typed from it,
-//! each written on the desktop and carried beside the rows a Kindle derives as `w` rows are;
-//! [`Record::lay_paper`] lays them in as the books, sittings and highlights every screen draws.
+//! `p`, `q` and `h` rows: a book read on paper, a sitting in it and a passage typed from it, all
+//! written on the desktop and carried as `w` rows are; [`Record::lay_paper`] lays them in as books,
+//! sittings and highlights, one joined to a Kindle book ([`PaperBook::copy_of`]) into that book.
 
 use std::cmp::Reverse;
 use std::fmt::Write as _;
@@ -47,6 +47,8 @@ pub struct PaperBook {
     pub finished: bool,
     /// `restarted`: each reading set aside, ascending, as the instant its newest sitting closed.
     pub restarted: Vec<String>,
+    /// `copy_of`: the `cde_key` of the Kindle book this is read in turn with; empty for none.
+    pub copy_of: String,
 }
 
 impl PaperBook {
@@ -98,18 +100,25 @@ impl PaperBook {
     }
 }
 
-/// `Standing`: the reading a paper book stands in: its sittings stating a time, whether one of
-/// them closes on the last page, and the reader's mark.
+/// `Standing`: the reading a paper book stands in: its sittings stating a time, the joined Kindle
+/// book's among them, whether one on paper closes on the last page, the reader's mark, and
+/// whether the joined Kindle book stands finished on its own.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Standing {
     pub sittings: usize,
     pub read_through: bool,
     pub marked: bool,
+    pub kindle: bool,
 }
 
 impl Standing {
-    /// `finished`: read through, or marked where it holds a sitting.
+    /// `finished`: read through, marked where it holds a sitting, or finished on the Kindle.
     pub fn finished(&self) -> bool {
+        self.finished_on_paper() || self.kindle
+    }
+
+    /// `finished_on_paper`: read through, or marked where it holds a sitting.
+    pub fn finished_on_paper(&self) -> bool {
         self.read_through || (self.marked && self.sittings > 0)
     }
 
@@ -120,9 +129,15 @@ impl Standing {
     }
 
     /// `can_unmark`: whether [`Record::mark_paper`] can take the mark off: finished by the mark
-    /// alone, no sitting closing on the last page.
+    /// alone, no sitting closing on the last page and the Kindle's own mark off.
     pub fn can_unmark(&self) -> bool {
-        self.finished() && !self.read_through
+        self.finished() && !self.read_through && !self.kindle
+    }
+
+    /// `can_restart`: whether [`Record::restart_paper`] can set the reading aside: finished, and
+    /// not by the Kindle, whose own Restart takes its mark off.
+    pub fn can_restart(&self) -> bool {
+        self.finished() && !self.kindle
     }
 }
 
@@ -132,14 +147,70 @@ fn closes_on(s: &PaperSitting) -> i64 {
     s.to_page.max(s.from_page)
 }
 
-/// `standing`: the [`Standing`] of `book`'s reading whose sittings are `reading`.
-fn standing(book: &PaperBook, reading: &[&PaperSitting]) -> Standing {
+/// `standing`: the [`Standing`] of `book`'s reading whose sittings on paper are `reading`, `kindle`
+/// being the Kindle book it is joined to.
+fn standing(book: &PaperBook, reading: &[&PaperSitting], kindle: Option<&Kindle>) -> Standing {
     let dated = || reading.iter().filter(|s| s.span().is_some());
+    let from = opens_from(book, kindle);
+    let on_kindle = kindle.map_or(0, |k| {
+        k.spans
+            .iter()
+            .filter(|(o, _)| from.is_none_or(|f| *o >= f))
+            .count()
+    });
     Standing {
-        sittings: dated().count(),
+        sittings: dated().count() + on_kindle,
         read_through: dated().any(|s| book.reads_through(closes_on(s))),
         marked: book.finished,
+        kindle: kindle.is_some_and(|k| k.finished),
     }
+}
+
+/// `Kindle`: what the Kindle book a paper book is joined to brings to the reading: where it sits
+/// in the record, the day each of its own readings was set aside on, its own mark and percent,
+/// and when each of its sittings opened and closed, in the order read.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Kindle {
+    pub slot: usize,
+    pub restarted_on: Vec<i64>,
+    pub finished: bool,
+    pub percent: f64,
+    pub spans: Vec<(i64, i64)>,
+}
+
+impl Kindle {
+    /// `closed`: the instant its newest sitting opening at `from` or later closed, any where
+    /// `from` is `None`.
+    fn closed(&self, from: Option<i64>) -> Option<i64> {
+        self.spans
+            .iter()
+            .filter(|(opened, _)| from.is_none_or(|f| *opened >= f))
+            .map(|(_, closed)| *closed)
+            .max()
+    }
+}
+
+/// `opens_from`: the instant `book`'s reading standing opens at: the latest of its own restarts,
+/// and of the days `kindle` was restarted on, from the day's start; `None` before any.
+fn opens_from(book: &PaperBook, kindle: Option<&Kindle>) -> Option<i64> {
+    let paper = book.restarted.iter().filter_map(|at| instant(at)).max();
+    let on_kindle = kindle.and_then(|k| k.restarted_on.iter().max().map(|day| day * DAY_SECS));
+    paper.max(on_kindle)
+}
+
+/// `in_reading`: `read`, `book`'s sittings, those of the reading it stands in: after its last
+/// restart, and opening on or after the last day `kindle` was restarted on.
+fn in_reading<'a>(
+    book: &PaperBook,
+    read: &[&'a PaperSitting],
+    kindle: Option<&Kindle>,
+) -> Vec<&'a PaperSitting> {
+    let day = kindle.and_then(|k| k.restarted_on.iter().max().map(|day| day * DAY_SECS));
+    read.iter()
+        .copied()
+        .filter(|s| book.reading_of(&s.from) == book.restarted.len())
+        .filter(|s| day.is_none_or(|day| s.span().is_some_and(|(opened, _)| opened >= day)))
+        .collect()
 }
 
 /// `PaperSitting`: a `q` row: one sitting in a paper book, named by the moment it was logged.
@@ -241,6 +312,12 @@ pub enum Refusal {
     NoWords,
     /// `NoHighlight`: no paper highlight standing by the name given.
     NoHighlight,
+    /// `KindleFinished`: a reading restarted here that the Kindle finished, its own Restart's.
+    KindleFinished,
+    /// `NoKindleBook`: no Kindle book with an extent by the key given.
+    NoKindleBook,
+    /// `Joined`: a paper book joined to a Kindle book, or a Kindle book one is joined to.
+    Joined,
 }
 
 impl std::fmt::Display for Refusal {
@@ -261,6 +338,9 @@ impl std::fmt::Display for Refusal {
             Self::Unfinished => "a reading is restarted once it is finished",
             Self::NoWords => "a highlight needs its words",
             Self::NoHighlight => "no such paper highlight",
+            Self::KindleFinished => "the Kindle finished this reading, and restarts it",
+            Self::NoKindleBook => "no such Kindle book",
+            Self::Joined => "a paper book is joined to that book already",
         })
     }
 }
@@ -372,7 +452,8 @@ fn state(deleted: bool) -> &'static str {
     }
 }
 
-/// `write_book`: a `p` row, its `finished` and `restarted` fields only where either is set.
+/// `write_book`: a `p` row, its `finished` and `restarted` fields only where either or `copy_of`
+/// is set, and `copy_of` only where it is.
 pub(crate) fn write_book(out: &mut String, b: &PaperBook) {
     let _ = write!(
         out,
@@ -386,8 +467,11 @@ pub(crate) fn write_book(out: &mut String, b: &PaperBook) {
         escaped(&b.language),
         escaped(&b.cover),
     );
-    if b.finished || !b.restarted.is_empty() {
+    if b.finished || !b.restarted.is_empty() || !b.copy_of.is_empty() {
         let _ = write!(out, "\t{}\t{}", u8::from(b.finished), b.restarted.join(";"));
+    }
+    if !b.copy_of.is_empty() {
+        let _ = write!(out, "\t{}", escaped(&b.copy_of));
     }
     out.push('\n');
 }
@@ -414,6 +498,7 @@ pub(crate) fn read_book<'a>(f: &mut impl Iterator<Item = &'a str>) -> Option<Pap
         .collect();
     restarted.sort();
     restarted.dedup();
+    let copy_of = unescaped(next()).trim().to_string();
     Some(PaperBook {
         edited: match edited.is_empty() {
             true => added.clone(),
@@ -428,6 +513,7 @@ pub(crate) fn read_book<'a>(f: &mut impl Iterator<Item = &'a str>) -> Option<Pap
         cover,
         finished,
         restarted,
+        copy_of,
     })
 }
 
@@ -569,22 +655,29 @@ fn left(spent: i64, share: f64, percent: f64) -> Option<i64> {
 }
 
 /// `began`: the day the reading after the boundary `at` opens on, as `Book::restarted_on` states
-/// one: the day the first of `read` opening at or after `at` opens, or the day after `at`'s.
-fn began(at: i64, read: &[&PaperSitting]) -> i64 {
-    read.iter()
-        .filter_map(|s| s.span())
-        .map(|(from, _)| from)
-        .find(|from| *from >= at)
+/// one: the day the first sitting of `opens`, ascending, opening at or after `at` opens, or the
+/// day after `at`'s.
+fn began(at: i64, opens: &[i64]) -> i64 {
+    opens
+        .iter()
+        .find(|from| **from >= at)
         .map_or(at.div_euclid(DAY_SECS) + 1, |from| {
             from.div_euclid(DAY_SECS)
         })
 }
 
-/// `drawn`: `book` as the [`Book`] it draws as, where its reading's newest sitting closed (0 before
-/// one), finished as [`Standing`] says, each of `restarted` a day [`began`] states; `read` as its
-/// [`Sitting`]s, each cut at midnight, its pages shared by the clock; `None` for no extent.
-fn drawn(book: &PaperBook, read: &[&PaperSitting]) -> Option<(Book, Vec<Sitting>)> {
-    let extent = extent(&book.added)?;
+/// `drawn`: `book` as a [`Book`] and `read` as its [`Sitting`]s cut at midnight, pages shared by
+/// the clock, `None` for no extent: where the newest sitting left it, finished as [`Standing`]
+/// says, restarted on [`began`]'s days; joined to `kindle`, as that book, over both kinds.
+fn drawn(
+    book: &PaperBook,
+    read: &[&PaperSitting],
+    kindle: Option<(&Book, &Kindle)>,
+) -> Option<(Book, Vec<Sitting>)> {
+    let extent = match kindle {
+        Some((joined, _)) => joined.extent,
+        None => extent(&book.added)?,
+    };
     let key = key(&book.added);
     let pages = book.pages;
     let mut sittings = Vec::new();
@@ -635,26 +728,62 @@ fn drawn(book: &PaperBook, read: &[&PaperSitting]) -> Option<(Book, Vec<Sitting>
             start = end;
         }
     }
-    let reading: Vec<&PaperSitting> = read
-        .iter()
-        .copied()
-        .filter(|s| book.reading_of(&s.from) == book.restarted.len())
-        .collect();
-    let standing = standing(book, &reading);
-    if standing.sittings == 0 {
+    let joined = kindle.map(|(_, k)| k);
+    let reading = in_reading(book, read, joined);
+    let standing = standing(book, &reading, joined);
+    if !reading.iter().any(|s| s.span().is_some()) {
         percent = book.as_book().percent;
     }
-    let restarted_on = book
+    let mut opens: Vec<i64> = read
+        .iter()
+        .filter_map(|s| s.span())
+        .map(|(o, _)| o)
+        .collect();
+    opens.extend(joined.iter().flat_map(|k| k.spans.iter().map(|(o, _)| *o)));
+    opens.sort_unstable();
+    let mut restarted_on: Vec<i64> = book
         .restarted
         .iter()
         .filter_map(|at| instant(at))
-        .map(|at| began(at, read))
+        .map(|at| began(at, &opens))
         .collect();
+    let Some((own, kindle)) = kindle else {
+        let book = Book {
+            percent,
+            finished: standing.finished(),
+            restarted_on,
+            ..book.as_book()
+        };
+        return Some((book, sittings));
+    };
+    // `restarted_on`: each reading either book set aside, the Kindle's Restart of a joined book
+    // banking its reading on the paper book alone.
+    restarted_on.extend(&kindle.restarted_on);
+    restarted_on.sort_unstable();
+    // `percent`: the paper's where a paper sitting of the reading closed last, the Kindle's own
+    // where one of its sittings did, 0 for a reading the paper book set aside with nothing read
+    // since, and the Kindle's own before any sitting.
+    let on_paper_from = book.restarted.iter().filter_map(|at| instant(at)).max();
+    let on_kindle_from = kindle.restarted_on.iter().max().map(|day| day * DAY_SECS);
+    let on_paper = reading
+        .iter()
+        .filter_map(|s| s.span())
+        .map(|(_, c)| c)
+        .max();
+    let on_kindle = kindle.closed(on_paper_from.max(on_kindle_from));
+    let percent = match (on_paper, on_kindle) {
+        (Some(paper), Some(at)) if at >= paper => own.percent,
+        (Some(_), _) => percent,
+        (None, Some(_)) => own.percent,
+        (None, None) if on_paper_from > on_kindle_from => 0.0,
+        (None, None) => own.percent,
+    };
     let book = Book {
         percent,
         finished: standing.finished(),
         restarted_on,
-        ..book.as_book()
+        through_on_paper: standing.read_through,
+        ..own.clone()
     };
     Some((book, sittings))
 }
@@ -698,9 +827,9 @@ impl Record {
         self.paper_highlights.dedup_by(|a, b| a.made == b.made);
     }
 
-    /// `lay_paper` takes the `p`, `q` and `h` rows out, and lays each paper book standing in as a
-    /// [`Book`], each sitting standing in one as its [`Sitting`]s and each passage standing in one
-    /// as its [`Highlight`], sorted as a load sorts.
+    /// `lay_paper` takes the `p`, `q` and `h` rows out and lays each paper book standing in as a
+    /// [`Book`], its sittings as [`Sitting`]s and its passages as [`Highlight`]s, sorted as loaded;
+    /// one joined to a Kindle book the record holds lays in as that book, its notes keyed to it.
     pub(crate) fn lay_paper(&mut self) {
         let none = self.paper_books.is_empty()
             && self.paper_sittings.is_empty()
@@ -708,27 +837,110 @@ impl Record {
         if none {
             return;
         }
-        let laid: Vec<(Book, Vec<Sitting>)> = self
-            .paper_books
-            .iter()
-            .filter(|b| !b.deleted)
-            .filter_map(|b| drawn(b, &self.paper_sittings_of(&b.added)))
-            .collect();
+        let mut laid: Vec<(Option<usize>, Book, Vec<Sitting>)> = Vec::new();
+        // `rekeyed`: each joined paper book's key, and the key and extent of its Kindle book.
+        let mut rekeyed: Vec<(String, String, i64)> = Vec::new();
+        for book in self.paper_books.iter().filter(|b| !b.deleted) {
+            let read = self.paper_sittings_of(&book.added);
+            let kindle = self.kindle_of(book);
+            let joined = kindle.as_ref().map(|k| (&self.books[k.slot], k));
+            let Some((drawn, sittings)) = drawn(book, &read, joined) else {
+                continue;
+            };
+            if let Some(k) = &kindle {
+                rekeyed.push((book.key(), drawn.cde_key.clone(), drawn.extent));
+                laid.push((Some(k.slot), drawn, sittings));
+            } else {
+                laid.push((None, drawn, sittings));
+            }
+        }
         let passages: Vec<Highlight> = self
             .paper_highlights
             .iter()
             .filter(|h| !h.deleted)
-            .filter_map(|h| Some(h.as_highlight(self.paper_book(&h.book)?)))
+            .filter_map(|h| {
+                let book = self.paper_book(&h.book)?;
+                let at = rekeyed
+                    .iter()
+                    .find(|(key, _, _)| *key == book.key())
+                    .map(|(_, _, extent)| *extent);
+                let mut passage = h.as_highlight(book);
+                passage.extent = at.unwrap_or(passage.extent);
+                Some(passage)
+            })
             .collect();
+        for note in &mut self.notes {
+            if let Some((_, key, extent)) = rekeyed.iter().find(|(paper, _, _)| *paper == note.key)
+            {
+                note.key.clone_from(key);
+                note.extent = *extent;
+            }
+        }
         self.paper_books.clear();
         self.paper_sittings.clear();
         self.paper_highlights.clear();
-        for (book, sittings) in laid {
-            self.books.push(book);
+        for (slot, book, sittings) in laid {
+            match slot {
+                Some(slot) => self.books[slot] = book,
+                None => self.books.push(book),
+            }
             self.sittings.extend(sittings);
         }
         self.highlights.extend(passages);
         self.sort();
+    }
+
+    /// `kindle_of`: the Kindle book `book` is joined to, where the record holds it as a book with
+    /// an extent, with what it brings to the reading.
+    pub fn kindle_of(&self, book: &PaperBook) -> Option<Kindle> {
+        let slot = self.joinable(&book.copy_of)?;
+        let own = &self.books[slot];
+        let mut spans: Vec<(i64, i64)> = self
+            .sittings
+            .iter()
+            .filter(|s| {
+                self.slot_for(self.extent_of(s.end_position), s.asin.as_deref()) == Some(slot)
+            })
+            .filter_map(|s| Some((instant(&s.started_at)?, instant(&s.ended_at)?)))
+            .collect();
+        spans.sort_unstable();
+        Some(Kindle {
+            slot,
+            restarted_on: own.restarted_on.clone(),
+            finished: own.finished,
+            percent: own.percent,
+            spans,
+        })
+    }
+
+    /// `joinable`: where the Kindle book `key` names sits in [`Record::books`], a book with an
+    /// extent that no paper row laid in.
+    fn joinable(&self, key: &str) -> Option<usize> {
+        if key.is_empty() {
+            return None;
+        }
+        self.books
+            .iter()
+            .position(|b| b.cde_key == key && b.extent != 0 && !b.is_paper() && b.is_book())
+    }
+
+    /// `joined`: whether `book` draws as the Kindle book it is joined to, the record holding that
+    /// book.
+    pub fn joined(&self, book: &PaperBook) -> bool {
+        self.joinable(&book.copy_of).is_some()
+    }
+
+    /// `can_copy`: whether the Kindle book `key` names can take a paper book joined to it: a book
+    /// with an extent, none joined yet.
+    pub fn can_copy(&self, key: &str) -> bool {
+        self.joinable(key).is_some() && self.paper_copy_of(key).is_none()
+    }
+
+    /// `paper_copy_of`: the paper book standing that is joined to the Kindle book `key` names.
+    pub fn paper_copy_of(&self, key: &str) -> Option<&PaperBook> {
+        self.paper_books
+            .iter()
+            .find(|b| !b.deleted && !key.is_empty() && b.copy_of == key)
     }
 
     /// `paper_book`: the paper book standing that was added at `added`.
@@ -762,22 +974,45 @@ impl Record {
         let Some(book) = self.paper_book(added) else {
             return Vec::new();
         };
-        self.paper_sittings_of(added)
-            .into_iter()
-            .filter(|s| book.reading_of(&s.from) == book.restarted.len())
-            .collect()
+        in_reading(
+            book,
+            &self.paper_sittings_of(added),
+            self.kindle_of(book).as_ref(),
+        )
     }
 
     /// `paper_standing`: the [`Standing`] of the reading the book added at `added` stands in.
     pub fn paper_standing(&self, added: &str) -> Option<Standing> {
         let book = self.paper_book(added)?;
-        Some(standing(book, &self.paper_reading(added)))
+        let kindle = self.kindle_of(book);
+        let reading = in_reading(book, &self.paper_sittings_of(added), kindle.as_ref());
+        Some(standing(book, &reading, kindle.as_ref()))
     }
 
     /// `bookmark`: where the book added at `added` was put down: the page the last sitting of its
-    /// reading standing closed on, 0 before any.
+    /// reading standing closed on, 0 before any; joined to a Kindle book whose own sitting of the
+    /// reading closed later, that book's percent of the pages.
     pub fn bookmark(&self, added: &str) -> i64 {
-        self.paper_reading(added).last().map_or(0, |s| s.to_page)
+        let Some(book) = self.paper_book(added) else {
+            return 0;
+        };
+        let kindle = self.kindle_of(book);
+        let reading = in_reading(book, &self.paper_sittings_of(added), kindle.as_ref());
+        let on_paper = reading
+            .last()
+            .map(|s| (s.span().map(|(_, c)| c), s.to_page));
+        let on_kindle = kindle
+            .as_ref()
+            .filter(|k| k.percent >= 0.0)
+            .and_then(|k| Some((k.closed(opens_from(book, Some(k)))?, k.percent)));
+        match (on_paper, on_kindle) {
+            (Some((closed, _)), Some((at, percent))) if closed.is_none_or(|c| at > c) => {
+                (percent / 100.0 * book.pages as f64).round() as i64
+            }
+            (None, Some((_, percent))) => (percent / 100.0 * book.pages as f64).round() as i64,
+            (Some((_, page)), _) => page,
+            (None, None) => 0,
+        }
     }
 
     /// `mark_paper` sets the mark on the reading the book added at `added` stands in, or takes it
@@ -793,26 +1028,145 @@ impl Record {
         Ok(())
     }
 
-    /// `restart_paper` sets the reading the book added at `added` stands in aside as of `now`, at
-    /// the instant its newest sitting closed, and takes the mark off: the next sitting opens a
-    /// new reading. [`Refusal::Unfinished`] for a reading short of [`Standing::finished`].
+    /// `restart_paper` sets the reading of the book added at `added` aside as of `now`, where its
+    /// newest sitting of either kind closed, its mark off; [`Refusal::Unfinished`] short of
+    /// [`Standing::finished`], [`Refusal::KindleFinished`] for a reading the Kindle finished.
     pub fn restart_paper(&mut self, added: &str, now: &str) -> Result<(), Refusal> {
         let standing = self.paper_standing(added).ok_or(Refusal::NoBook)?;
-        let closed = self
-            .paper_reading(added)
-            .iter()
-            .filter(|s| s.span().is_some())
-            .map(|s| s.to.clone())
-            .max();
+        if standing.kindle {
+            return Err(Refusal::KindleFinished);
+        }
+        let closed = self.reading_closed(added);
         let Some(closed) = closed.filter(|_| standing.finished()) else {
             return Err(Refusal::Unfinished);
         };
         let book = self.live_paper_book(added)?;
-        book.restarted.push(closed);
+        book.restarted.push(stamp(closed));
         book.restarted.sort();
         book.finished = false;
         book.edited = after(&book.edited, now);
         Ok(())
+    }
+
+    /// `reading_closed`: the instant the newest sitting of either kind in the reading the book
+    /// added at `added` stands in closed, `None` before one.
+    fn reading_closed(&self, added: &str) -> Option<i64> {
+        let book = self.paper_book(added)?;
+        let kindle = self.kindle_of(book);
+        let reading = in_reading(book, &self.paper_sittings_of(added), kindle.as_ref());
+        let on_paper = reading
+            .iter()
+            .filter_map(|s| s.span())
+            .map(|(_, c)| c)
+            .max();
+        let on_kindle = kindle
+            .as_ref()
+            .and_then(|k| k.closed(opens_from(book, Some(k))));
+        on_paper.max(on_kindle)
+    }
+
+    /// `copy_on_paper` holds a new paper book of `pages` joined to the Kindle book `key` names, its
+    /// names and language that book's as its `d` rows set them, added at `at` or a second on where
+    /// another holds it; `copy_on_paper` answers the moment that names it.
+    pub fn copy_on_paper(&mut self, key: &str, pages: i64, at: &str) -> Result<String, Refusal> {
+        if pages < 1 {
+            return Err(Refusal::NoPages);
+        }
+        let slot = self.joinable(key).ok_or(Refusal::NoKindleBook)?;
+        if self.paper_copy_of(key).is_some() {
+            return Err(Refusal::Joined);
+        }
+        let own = &self.books[slot];
+        let set = crate::metadata::Set::of(&self.metadata, key, own.extent);
+        let title = set.title.unwrap_or_else(|| own.title.clone());
+        let title = match title.trim().is_empty() {
+            true => key.to_string(),
+            false => title,
+        };
+        let author = set.authors.unwrap_or_else(|| own.author.clone());
+        let language = crate::metadata::names::codes(&set.tags)
+            .first()
+            .map_or_else(|| own.language.clone(), |code| (*code).to_string());
+        let added = self.add_paper_book(&title, &author, &language, pages, at)?;
+        let book = self.live_paper_book(&added)?;
+        book.copy_of = key.to_string();
+        Ok(added)
+    }
+
+    /// `join_paper` joins the paper book added at `added` to the Kindle book `key` names, as of
+    /// `now`, its sittings, passages and notes drawn as that book's; its mark comes off where the
+    /// reading the two then share holds no sitting.
+    pub fn join_paper(&mut self, added: &str, key: &str, now: &str) -> Result<(), Refusal> {
+        let held = self.paper_book(added).ok_or(Refusal::NoBook)?;
+        self.joinable(key).ok_or(Refusal::NoKindleBook)?;
+        if !held.copy_of.is_empty() || self.paper_copy_of(key).is_some() {
+            return Err(Refusal::Joined);
+        }
+        let book = self.live_paper_book(added)?;
+        book.copy_of = key.to_string();
+        book.edited = after(&book.edited, now);
+        let standing = self.paper_standing(added).ok_or(Refusal::NoBook)?;
+        if standing.marked && standing.sittings == 0 {
+            self.live_paper_book(added)?.finished = false;
+        }
+        Ok(())
+    }
+
+    /// `separate_paper` parts the paper book added at `added` from the Kindle book it is joined to,
+    /// as of `now`: it draws as a book of its own again, its sittings, passages and the notes
+    /// written on it with it.
+    pub fn separate_paper(&mut self, added: &str, now: &str) -> Result<(), Refusal> {
+        let book = self.live_paper_book(added)?;
+        if book.copy_of.is_empty() {
+            return Ok(());
+        }
+        book.copy_of.clear();
+        book.edited = after(&book.edited, now);
+        Ok(())
+    }
+
+    /// `set_copy_aside`: the Kindle's Restart on the book `key` names, as of `now`: a finished
+    /// reading it shares with a paper book set aside there where either kind last closed (else at
+    /// `now`), both marks off, [`Record::restart`] banking no day; whether it set one aside.
+    pub fn set_copy_aside(&mut self, key: &str, now: &str) -> bool {
+        let Some(added) = self.paper_copy_of(key).map(|b| b.added.clone()) else {
+            return false;
+        };
+        let Some(slot) = self.joinable(key) else {
+            return false;
+        };
+        if !self.paper_standing(&added).is_some_and(|s| s.finished()) {
+            return false;
+        }
+        let Some(closed) = self.reading_closed(&added).or_else(|| instant(now)) else {
+            return false;
+        };
+        let Ok(book) = self.live_paper_book(&added) else {
+            return false;
+        };
+        book.restarted.push(stamp(closed));
+        book.restarted.sort();
+        book.finished = false;
+        book.edited = after(&book.edited, now);
+        self.books[slot].finished = false;
+        true
+    }
+
+    /// `unmark_copy`: the Kindle's Mark as Unfinished reaching the paper book joined to the Kindle
+    /// book `key` names, as of `now`: its mark comes off. `unmark_copy` answers whether it was on.
+    pub fn unmark_copy(&mut self, key: &str, now: &str) -> bool {
+        let Some(added) = self.paper_copy_of(key).map(|b| b.added.clone()) else {
+            return false;
+        };
+        let Ok(book) = self.live_paper_book(&added) else {
+            return false;
+        };
+        if !book.finished {
+            return false;
+        }
+        book.finished = false;
+        book.edited = after(&book.edited, now);
+        true
     }
 
     /// `add_paper_book` holds a new paper book, added at `at`, moved a second on while another book
@@ -847,6 +1201,7 @@ impl Record {
             cover: String::new(),
             finished: false,
             restarted: Vec::new(),
+            copy_of: String::new(),
         });
         self.sort_paper();
         Ok(added)
@@ -1483,7 +1838,8 @@ mod tests {
             Standing {
                 sittings: 2,
                 read_through: false,
-                marked: false
+                marked: false,
+                kindle: false,
             }
         );
         assert!(standing.can_mark() && !standing.can_unmark());
@@ -1996,5 +2352,374 @@ mod tests {
         let left = |name: &str| dir.join(crate::covers::COVERS_DIR).join(name).exists();
         assert!(left(&kept) && left("B00KEY.jpg"));
         assert!(!left("B00GONE.jpg") && !left("paper_towns.jpg"));
+    }
+
+    /// `KINDLE`: the key of the Kindle book [`joined`] joins [`record`]'s paper book to.
+    const KINDLE: &str = "B0KINDLE01";
+
+    /// `KINDLE_AT`: that Kindle book's extent.
+    const KINDLE_AT: i64 = 1_599_908;
+
+    /// `kindle_book`: the Kindle book [`KINDLE`] names, 10 % read.
+    fn kindle_book() -> Book {
+        Book {
+            extent: KINDLE_AT,
+            cde_key: KINDLE.into(),
+            cde_type: "EBOK".into(),
+            title: "The Kindle Book".into(),
+            author: "An Author".into(),
+            language: "en".into(),
+            percent: 10.0,
+            on_kindle: true,
+            ..Book::default()
+        }
+    }
+
+    /// `kindle_hour`: an hour read on the Kindle in [`kindle_book`] from `started`, `words` read.
+    fn kindle_hour(started: &str, words: i64) -> Sitting {
+        let from = instant(started).unwrap();
+        Sitting {
+            started_at: started.into(),
+            ended_at: stamp(from + 3600),
+            end_position: KINDLE_AT,
+            seconds: 3600,
+            page_turns: 20,
+            words,
+            measure: Measure::Counted,
+            asin: Some(KINDLE.into()),
+            ..Sitting::default()
+        }
+    }
+
+    /// `joined`: [`record`]'s paper book joined to [`kindle_book`], read on the Kindle for an hour
+    /// on the 1st, before either sitting on paper.
+    fn joined() -> Record {
+        let mut out = record();
+        out.books.push(kindle_book());
+        out.sittings.push(kindle_hour("2026-11-01T20:00:00", 9_000));
+        out.join_paper(ADDED, KINDLE, NOW).unwrap();
+        out
+    }
+
+    /// `stats_on`: `held` drawn as every screen draws it, on `today`.
+    fn stats_on(held: &Record, today: &str) -> Stats {
+        Stats::drawn(held, day(today), true, StatsFrom::App, SittingFloor::All)
+    }
+
+    #[test]
+    fn a_joined_paper_book_draws_into_its_kindle_book_and_its_row_names_that_book() {
+        let held = joined();
+        let text = held.text();
+        let row = text.lines().find(|l| l.starts_with("p\t")).unwrap();
+        assert!(row.ends_with(&format!("\t0\t\t{KINDLE}")), "{row}");
+        let read = Record::from_text(&text);
+        assert_eq!(read.paper_books, held.paper_books);
+        assert_eq!(read.text(), text);
+
+        let drawn = held.drawn().record;
+        assert_eq!(drawn.books.len(), 1, "no book of its own");
+        let book = &drawn.books[0];
+        assert_eq!(
+            (book.cde_key.as_str(), book.extent, book.title.as_str()),
+            (KINDLE, KINDLE_AT, "The Kindle Book")
+        );
+        assert_eq!(
+            book.percent, 40.0,
+            "where the newest sitting, on paper, left it"
+        );
+        let key = held.paper_books[0].key();
+        let laid: Vec<&Sitting> = drawn
+            .sittings
+            .iter()
+            .filter(|s| s.asin.as_deref() == Some(key.as_str()))
+            .collect();
+        assert_eq!(laid.len(), 3, "each sitting on paper, known as one");
+        assert!(laid.iter().all(|s| s.end_position == KINDLE_AT));
+
+        let stats = stats_on(&held, "2026-11-05");
+        assert_eq!(stats.books.len(), 1);
+        let one = &stats.books[0];
+        assert_eq!(
+            (one.sittings, one.seconds, one.paper_seconds, one.page_turns),
+            (4, 3 * 3600, 2 * 3600, 20 + 50 + 15 + 15)
+        );
+        for from in [StatsFrom::App, StatsFrom::Kindle] {
+            assert_eq!(
+                one.wpm(from),
+                Some(150),
+                "the Kindle's words over the Kindle's own hour"
+            );
+        }
+        assert!(!one.is_paper() && !one.is_finished() && one.can_mark());
+    }
+
+    #[test]
+    fn progress_and_the_log_forms_page_follow_the_newest_sitting_of_either_kind() {
+        let mut held = joined();
+        assert_eq!(held.bookmark(ADDED), 80, "the newest sitting was on paper");
+        held.sittings
+            .push(kindle_hour("2026-11-05T20:00:00", 9_000));
+        held.books[0].percent = 55.0;
+        assert_eq!(held.drawn().record.books[0].percent, 55.0);
+        assert_eq!(held.bookmark(ADDED), 110, "55 % of 200 pages");
+        held.log_paper_sitting(
+            ADDED,
+            ("2026-11-06T20:00:00", "2026-11-06T21:00:00"),
+            (110, 130),
+            "2026-11-07T08:00:00",
+        )
+        .unwrap();
+        assert_eq!(held.drawn().record.books[0].percent, 65.0);
+        assert_eq!(held.bookmark(ADDED), 130);
+    }
+
+    #[test]
+    fn a_reading_through_on_paper_finishes_the_book_and_the_kindles_restart_banks_it_once() {
+        let mut held = joined();
+        let later = "2026-11-07T08:00:00";
+        held.log_paper_sitting(
+            ADDED,
+            ("2026-11-05T20:00:00", "2026-11-05T23:00:00"),
+            (80, 200),
+            later,
+        )
+        .unwrap();
+        let standing = held.paper_standing(ADDED).unwrap();
+        assert!(standing.finished() && standing.read_through && !standing.kindle);
+        assert_eq!(standing.sittings, 4, "three on paper and the Kindle's hour");
+        assert!(!standing.can_unmark() && standing.can_restart());
+        let book = &stats_on(&held, "2026-11-08").books[0];
+        assert!(book.is_finished() && book.read_through() && !book.can_mark());
+
+        // `kindle_hour`: back on the Kindle short of the end, the book stays finished, read
+        // through on paper, and offers no Mark as Unfinished.
+        held.sittings
+            .push(kindle_hour("2026-11-06T20:00:00", 9_000));
+        held.books[0].percent = 30.0;
+        let book = &stats_on(&held, "2026-11-08").books[0];
+        assert_eq!(book.percent, 30.0);
+        assert!(book.is_finished() && !book.read_through() && !book.can_mark());
+
+        assert!(held.set_copy_aside(KINDLE, later));
+        assert!(held.restart(KINDLE_AT, KINDLE, day("2026-11-07")));
+        assert_eq!(
+            held.paper_book(ADDED).unwrap().restarted,
+            vec!["2026-11-06T21:00:00"],
+            "set aside where the newest sitting, on the Kindle, closed"
+        );
+        assert!(
+            held.books[0].restarted_on.is_empty(),
+            "banked on the paper book alone"
+        );
+        let book = &stats_on(&held, "2026-11-08").books[0];
+        assert!(!book.is_finished());
+        assert_eq!((book.percent, book.times_finished()), (0.0, 1));
+        assert_eq!(held.paper_standing(ADDED).unwrap().sittings, 0);
+        assert_eq!(held.bookmark(ADDED), 0);
+        assert!(
+            !held.set_copy_aside(KINDLE, later),
+            "nothing finished to set aside"
+        );
+    }
+
+    #[test]
+    fn a_reading_the_kindle_finished_is_the_kindles_to_restart_and_its_unmark_reaches_paper() {
+        let mut held = joined();
+        assert!(held.set_finished(KINDLE_AT, KINDLE, true));
+        let standing = held.paper_standing(ADDED).unwrap();
+        assert!(standing.finished() && standing.kindle);
+        assert!(!standing.can_mark() && !standing.can_unmark() && !standing.can_restart());
+        assert_eq!(held.restart_paper(ADDED, NOW), Err(Refusal::KindleFinished));
+        assert!(held.drawn().record.books[0].finished);
+
+        held.mark_paper(ADDED, true, NOW).unwrap();
+        assert!(held.unmark_copy(KINDLE, "2026-11-05T09:00:00"));
+        assert!(held.set_finished(KINDLE_AT, KINDLE, false));
+        assert!(!held.paper_books[0].finished);
+        assert!(!held.drawn().record.books[0].finished);
+        assert!(!held.unmark_copy(KINDLE, NOW), "no mark left to take off");
+
+        assert!(held.set_finished(KINDLE_AT, KINDLE, true));
+        assert!(held.set_copy_aside(KINDLE, "2026-11-05T09:00:00"));
+        assert!(
+            !held.books[0].finished,
+            "the Kindle's own mark comes off with it"
+        );
+        held.restart(KINDLE_AT, KINDLE, day("2026-11-05"));
+        assert!(held.books[0].restarted_on.is_empty());
+        assert_eq!(
+            held.paper_book(ADDED).unwrap().restarted,
+            vec!["2026-11-04T00:30:00"]
+        );
+        let book = &stats_on(&held, "2026-11-06").books[0];
+        assert!(!book.is_finished());
+        assert_eq!(book.times_finished(), 1);
+    }
+
+    #[test]
+    fn the_desktops_restart_sets_the_reading_aside_where_either_kind_last_closed() {
+        let mut held = joined();
+        held.sittings
+            .push(kindle_hour("2026-11-04T20:00:00", 9_000));
+        held.books[0].percent = 45.0;
+        held.mark_paper(ADDED, true, NOW).unwrap();
+        let book = &stats_on(&held, "2026-11-05").books[0];
+        assert!(
+            book.is_finished() && book.can_mark(),
+            "a mark the Kindle takes off"
+        );
+        held.restart_paper(ADDED, NOW).unwrap();
+        assert_eq!(
+            held.paper_book(ADDED).unwrap().restarted,
+            vec!["2026-11-04T21:00:00"]
+        );
+        let drawn = held.drawn().record;
+        assert_eq!(drawn.books[0].percent, 0.0, "nothing read since");
+        assert_eq!(drawn.books[0].restarted_on, vec![day("2026-11-05")]);
+        assert_eq!(held.bookmark(ADDED), 0);
+    }
+
+    #[test]
+    fn a_restart_the_kindle_banked_bounds_the_reading_on_paper_from_its_day() {
+        let mut held = joined();
+        held.books[0].restarted_on = vec![day("2026-11-03")];
+        let reading: Vec<(i64, i64)> = held
+            .paper_reading(ADDED)
+            .iter()
+            .map(|s| (s.from_page, s.to_page))
+            .collect();
+        assert_eq!(reading, vec![(50, 80)]);
+        assert_eq!(
+            held.paper_standing(ADDED).unwrap().sittings,
+            1,
+            "the Kindle's hour on the 1st is the reading before"
+        );
+        let book = &held.drawn().record.books[0];
+        assert_eq!(book.restarted_on, vec![day("2026-11-03")]);
+        assert_eq!(book.percent, 40.0);
+    }
+
+    #[test]
+    fn a_copy_takes_the_kindle_books_names_and_one_paper_book_joins_one_kindle_book() {
+        let mut held = Record::default();
+        held.books.push(kindle_book());
+        assert_eq!(held.copy_on_paper(KINDLE, 0, NOW), Err(Refusal::NoPages));
+        assert_eq!(
+            held.copy_on_paper("B0ELSEWHERE", 300, NOW),
+            Err(Refusal::NoKindleBook)
+        );
+        let added = held.copy_on_paper(KINDLE, 300, ADDED).unwrap();
+        let copy = held.paper_book(&added).unwrap();
+        assert_eq!(
+            (
+                copy.title.as_str(),
+                copy.author.as_str(),
+                copy.language.as_str(),
+                copy.pages,
+                copy.copy_of.as_str()
+            ),
+            ("The Kindle Book", "An Author", "en", 300, KINDLE)
+        );
+        assert_eq!(
+            held.paper_copy_of(KINDLE).map(|b| b.added.as_str()),
+            Some(ADDED)
+        );
+        assert_eq!(held.copy_on_paper(KINDLE, 300, NOW), Err(Refusal::Joined));
+        let other = held.add_paper_book("Another", "", "", 100, NOW).unwrap();
+        assert_eq!(held.join_paper(&other, KINDLE, NOW), Err(Refusal::Joined));
+        assert_eq!(
+            held.join_paper(&other, "B0ELSEWHERE", NOW),
+            Err(Refusal::NoKindleBook)
+        );
+        assert_eq!(
+            held.drawn().record.books.len(),
+            2,
+            "the Kindle book and the other"
+        );
+
+        // `copy_on_paper` takes the names the owner set on the Kindle book, its language tag too.
+        let mut held = Record::default();
+        held.books.push(kindle_book());
+        let set = |field, value: &str| crate::metadata::Metadata {
+            edited: NOW.into(),
+            key: KINDLE.into(),
+            extent: KINDLE_AT,
+            field,
+            value: Some(value.into()),
+            was: None,
+        };
+        held.metadata = vec![
+            set(crate::metadata::Field::Title, "The Book, Retitled"),
+            set(crate::metadata::Field::Authors, "Author, An"),
+            set(crate::metadata::Field::Tags, "language\tJapanese"),
+        ];
+        let added = held.copy_on_paper(KINDLE, 300, ADDED).unwrap();
+        let copy = held.paper_book(&added).unwrap();
+        assert_eq!(
+            (
+                copy.title.as_str(),
+                copy.author.as_str(),
+                copy.language.as_str()
+            ),
+            ("The Book, Retitled", "Author, An", "ja")
+        );
+
+        // `join_paper` takes off a mark on a reading the join leaves with no sitting.
+        let mut held = record();
+        held.mark_paper(ADDED, true, NOW).unwrap();
+        let mut book = kindle_book();
+        book.restarted_on = vec![day("2026-11-05")];
+        held.books.push(book);
+        held.join_paper(ADDED, KINDLE, "2026-11-06T08:00:00")
+            .unwrap();
+        assert!(!held.paper_books[0].finished);
+        assert_eq!(held.paper_books[0].edited, "2026-11-06T08:00:00");
+    }
+
+    #[test]
+    fn separated_or_its_kindle_book_gone_a_paper_book_stands_alone_with_its_passages_and_notes() {
+        let mut held = joined();
+        let made = held
+            .add_paper_highlight(ADDED, "12", "Words on paper", NOW)
+            .unwrap();
+        let drawn = held.drawn().record;
+        let laid = drawn.highlights.iter().find(|h| h.at == made).unwrap();
+        assert_eq!(laid.extent, KINDLE_AT);
+        let (passage, book) = held.paper_passage(&HighlightId::of(laid)).unwrap();
+        let book = book.clone();
+        held.add_note(note_on(&book, Some(&passage), "2026-11-05T09:00:00"));
+        held.add_note(note_on(&book, None, "2026-11-05T09:30:00"));
+        let stats = stats_on(&held, "2026-11-06");
+        assert_eq!(stats.books.len(), 1);
+        let rows = stats.book_highlights(0);
+        let row = rows.iter().find(|r| r.highlight.at == made).unwrap();
+        assert_eq!(row.notes.len(), 1, "the note stays under its passage");
+        assert_eq!(stats.written.len(), 2);
+        assert_eq!(stats.books[0].highlights.len(), 3);
+
+        held.separate_paper(ADDED, "2026-11-06T08:00:00").unwrap();
+        assert!(held.paper_books[0].copy_of.is_empty());
+        let stats = stats_on(&held, "2026-11-06");
+        assert_eq!(stats.books.len(), 2);
+        let paper = stats.books.iter().position(|b| b.is_paper()).unwrap();
+        assert_eq!(
+            (
+                stats.books[paper].sittings,
+                stats.books[paper].highlights.len()
+            ),
+            (3, 3)
+        );
+        assert_eq!(stats.books[1 - paper].sittings, 1);
+        assert_eq!(stats.books[1 - paper].paper_seconds, 0);
+
+        let mut gone = joined();
+        gone.forget_book(KINDLE_AT, KINDLE);
+        let drawn = gone.drawn().record;
+        assert_eq!(drawn.books.len(), 1);
+        assert!(
+            drawn.books[0].is_paper(),
+            "drawn on its own, the row still naming the book"
+        );
+        assert_eq!(gone.paper_books[0].copy_of, KINDLE);
     }
 }
