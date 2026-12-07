@@ -24,9 +24,12 @@ pub const METRIC_MARKERS: [&str; 8] = [
 /// track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Metric {
-    /// `ereader_book_consume_content`: a page, with the words on it and the span
-    /// it covers. A redraw repeats `start`; a metric naming neither position
-    /// reads -1. `end` less `start` is the page's own share of the book.
+    /// `ereader_book_consume_content`: a screen drawn. `start` and `end` are the first
+    /// and last positions it shows, -1 where the metric names none; a redraw repeats
+    /// `start`. `words` is the reader's `words_count`: the screen's elements through
+    /// firmware 5.18, the book's words between the two positions from 5.19. A
+    /// fixed-layout page, and a picture in a reflowable book, is one position wide,
+    /// `start == end`, and its `words` counts no words.
     Page { words: i64, start: i64, end: i64 },
     /// A forward turn.
     Forward,
@@ -103,24 +106,25 @@ mod tests {
 
     const NO_KEY: &str = r#"260814:112035 fastmetrics[9842]: D fastmetrics: Emitting a new record. SchemaName[ereader_reader_latency_ops], Fields[{ 	"cde_key" : "N/A", 	"op_name" : "OpenBook" } ]. :"#;
 
+    /// A fixed-layout page as a Colorsoft wrote one: one position wide, no words.
+    const FIXED: &str = r#"260901:115346 fastmetrics[4690]: D fastmetrics:KindleFastMetricsPublisher:[319726.027636]: Emitting a new record. SchemaName[ereader_book_consume_content], Fields[{ 	"context" : "Book:Reading:MainContent", 	"end_position" : 29, 	"span_type" : "Text", 	"start_position" : 29, 	"words_count" : 0 } ]. :"#;
+
     #[test]
     fn a_page_metric_carries_the_words_on_it_and_the_span_it_covers() {
-        let read = |w| metric(&page(w));
         assert_eq!(
-            read(217),
+            metric(&page(217)),
             Some(Metric::Page {
                 words: 217,
                 start: 3227,
                 end: 4133,
             })
         );
-        // `words_count` of a fixed-layout page.
         assert_eq!(
-            read(0),
+            metric(FIXED),
             Some(Metric::Page {
                 words: 0,
-                start: 3227,
-                end: 4133,
+                start: 29,
+                end: 29,
             })
         );
     }

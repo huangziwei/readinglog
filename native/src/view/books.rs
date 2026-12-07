@@ -490,6 +490,7 @@ mod tests {
                 counted_seconds: 0,
                 paged_seconds: 0,
                 awake_seconds: 0,
+                timer_counted: false,
                 paper_seconds: 0,
                 sittings: 1,
                 page_turns: 0,

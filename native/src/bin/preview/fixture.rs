@@ -1083,8 +1083,68 @@ const PAPER_READ: [(i64, i64, i64, i64, i64); 8] = [
     (0, 21 * 60 + 30, 45, 360, 405),
 ];
 
-/// `PAPER_COVER`: the stand-in cover slot of [`papered`]'s book, a tone no neighbour shares.
+/// `PAPER_COVER`: the stand-in cover slot of [`papered`]'s book, a tone no neighbour shares, and
+/// of [`fixed`]'s.
 const PAPER_COVER: usize = 15;
+
+/// `FIXED_EXTENT`: the positions of [`fixed`]'s book, 117 pages of a few positions each.
+const FIXED_EXTENT: i64 = 407;
+
+/// `FIXED_READ`: [`fixed`]'s sittings: days back from the last day drawn, the minute each opened
+/// at, its seconds and pages turned, the positions its pages opened and closed on, and the page
+/// of 117 the Kindle's `%Left` stated it closed on.
+const FIXED_READ: [(i64, i64, i64, i64, i64, i64, i64); 3] = [
+    (3, 21 * 60 + 10, 660, 23, 0, 77, 22),
+    (2, 22 * 60, 600, 28, 77, 111, 32),
+    (0, 21 * 60 + 30, 840, 40, 111, 166, 48),
+];
+
+/// [`library`] with a fixed-layout book read on the Kindle over the last few days, as the parse
+/// states one: each sitting `Measure::Paged`, stating no words, the timer counting none of it,
+/// and covering the steps its turns took, its stretch running from the page it opened on to the
+/// page it closed on.
+pub fn fixed(last: i64, covers: &Path) -> Record {
+    let mut record = library(last, covers);
+    let title = "毎日のお弁当帖";
+    // `Record::book_for` searches `books` in the order of their extents.
+    let at = record.books.partition_point(|b| b.extent < FIXED_EXTENT);
+    record.books.insert(
+        at,
+        record::Book {
+            extent: FIXED_EXTENT,
+            cde_key: "KEYFIXED".into(),
+            cde_type: "PDOC".into(),
+            title: title.into(),
+            author: "森川澄子".into(),
+            thumbnail: cover(covers, PAPER_COVER),
+            language: "ja".into(),
+            percent: 48.0 / 117.0 * 100.0,
+            on_kindle: true,
+            location: format!("/mnt/us/documents/{title}.kfx"),
+            read_state: -1,
+            identified_by: IdentifiedBy::Library,
+            ..Default::default()
+        },
+    );
+    let share = |at: i64| at as f64 / FIXED_EXTENT as f64;
+    for (back, at, secs, turns, from, to, page) in FIXED_READ {
+        let mut read = sitting(last - back, at * 60, secs, FIXED_EXTENT, Measure::Paged);
+        read.page_turns = turns;
+        read.words = 0;
+        read.paged_seconds = secs;
+        read.covered = share(to) - share(from);
+        read.progress = Some(page as f64 / 117.0);
+        read.stretches = vec![Stretch {
+            from: share(from),
+            to: share(to),
+        }];
+        record.sittings.push(read);
+    }
+    record
+        .sittings
+        .sort_by(|a, b| a.started_at.cmp(&b.started_at));
+    record
+}
 
 /// [`library`] with a book of 432 pages read on paper over the last fortnight, the `p` and `q` rows
 /// the desktop writes, its cover where `covers` holds the stand-ins, the newest sitting closing on

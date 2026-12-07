@@ -1785,6 +1785,92 @@ mod tests {
     }
 
     #[test]
+    fn a_fixed_layout_book_draws_pages_a_minute_its_time_left_and_the_stretches_it_sat_over() {
+        use readinglog_native::log::sitting::{Measure, Sitting, Stretch};
+        let mut ws = Workspace::create(&scratch("screen-fixed")).unwrap();
+        // `paged`: ten minutes on `F1`'s 400 positions as the parse states a fixed-layout book's
+        // pages: paged, stating no word, covering the steps its turns took from `from` to `to`.
+        let paged = |started_at: &str, turns: i64, (from, to): (i64, i64)| {
+            let share = |at: i64| at as f64 / 400.0;
+            Sitting {
+                page_turns: turns,
+                words: 0,
+                measure: Measure::Paged,
+                progress: Some(share(to)),
+                paged_seconds: 600,
+                covered: share(to) - share(from),
+                stretches: vec![Stretch {
+                    from: share(from),
+                    to: share(to),
+                }],
+                ..sitting(started_at, 400, 600)
+            }
+        };
+        let fixed = readinglog_native::record::Book {
+            cde_type: "PDOC".into(),
+            language: "ja".into(),
+            ..book(400, "F1", "毎日のお弁当帖")
+        };
+        record_of(
+            vec![book(100, "B1", "A Map of Small Rivers"), fixed],
+            vec![
+                sitting("2026-09-01T09:00:00", 100, 600),
+                paged("2026-10-10T21:00:00", 24, (0, 80)),
+                paged("2026-10-11T21:00:00", 30, (80, 120)),
+                paged("2026-10-13T21:00:00", 36, (120, 160)),
+            ],
+        )
+        .save(&ws.kindle_dir("G000K1").join(crate::workspace::RECORD))
+        .unwrap();
+        let s = Lang::English.strings();
+        for (figures, from) in [("app", StatsFrom::App), ("device", StatsFrom::Kindle)] {
+            ws.config.figures = figures.into();
+            let shown = Shown::of(&ws, clock()).unwrap();
+            assert_eq!(shown.settings.stats_from, from);
+            let draw = |route: &str| {
+                render(
+                    Some(&shown),
+                    &ws,
+                    &Route::parse(route),
+                    1072.0,
+                    Covers::Files,
+                    None,
+                )
+                .main
+            };
+            let main = draw("/book/F1");
+            // 90 pages over half an hour; 1800 seconds over the 0.4 covered, times the 0.6 ahead.
+            assert!(main.contains("<dd>3.0 ppm</dd>"), "{from:?}: {main}");
+            assert!(
+                main.contains(&format!("<dt>{}</dt><dd>45m</dd>", s.left)),
+                "{from:?}: {main}"
+            );
+            for unit in [s.words, s.characters] {
+                assert!(!main.contains(&format!("<dt>{unit}</dt>")), "{main}");
+            }
+            assert!(main.contains(&format!("<dt>{}</dt>", s.on_the_kindle)));
+            // Where You Sat: each stretch a bar 140 px to the whole book, none a mark.
+            for (day, opened, closed, tall) in [
+                ("Oct 10", 0, 20, "28.0"),
+                ("Oct 11", 20, 30, "14.0"),
+                ("Oct 13", 30, 40, "14.0"),
+            ] {
+                let title = format!("<title>{day} · {opened}% – {closed}%</title>");
+                let (before, _) = main
+                    .split_once(&title)
+                    .unwrap_or_else(|| panic!("{title}: {main}"));
+                let rect = &before[before.rfind("<rect").unwrap()..];
+                assert!(rect.contains(&format!("height=\"{tall}\"")), "{rect}");
+            }
+            let kindle = draw("/book/B1");
+            assert!(
+                kindle.contains(&format!("<dt>{}</dt>", s.words)),
+                "{kindle}"
+            );
+        }
+    }
+
+    #[test]
     fn a_paper_books_sittings_stand_by_month_the_newest_five_shown_and_the_rest_behind_show_all() {
         let ws = Workspace::create(&scratch("screen-paper-ledger")).unwrap();
         record_of(

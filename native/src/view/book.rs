@@ -691,7 +691,8 @@ fn grown(text: &mut TextRenderer, theme: &Theme, author: bool, kinds: usize) -> 
 }
 
 /// `reading_rows`: the rows the reading section states, each its name and its figure, the file's
-/// own last; a paper book's speed in pages a minute, and neither words nor a file.
+/// own last. A book [`BookStat::in_pages`] states its speed in pages a minute and no words; a paper
+/// book no file either.
 pub fn reading_rows(book: &BookStat, from: StatsFrom, s: &Strings) -> Vec<(&'static str, String)> {
     let mut lines: Vec<(&str, String)> = vec![
         (s.sittings, book.sittings.to_string()),
@@ -702,7 +703,7 @@ pub fn reading_rows(book: &BookStat, from: StatsFrom, s: &Strings) -> Vec<(&'sta
             date::duration(book.per_sitting(from), s),
         ),
     ];
-    match book.is_paper() {
+    match book.in_pages() {
         true => lines.push((s.reading_speed, ppm_note(book, from, s))),
         false => {
             let (count, rate) = unit(book, s);
@@ -753,8 +754,8 @@ fn figures(cx: &mut Ctx, words: Rect, book: &BookStat) {
     chrome::figures(cx.fb, cx.text, theme, row, &stated);
 }
 
-/// `ppm_note`: `BookStat::ppm` to one place, paper running half a page to two a minute; [`DASH`]
-/// where no page was turned.
+/// `ppm_note`: `BookStat::ppm` to one place, paper running half a page to two a minute and a book
+/// of pictures a few; [`DASH`] where no page was turned.
 pub fn ppm_note(book: &BookStat, from: StatsFrom, s: &Strings) -> String {
     book.ppm(from)
         .map_or(DASH.into(), |p| format!("{p:.1} {}", s.ppm))
@@ -881,6 +882,7 @@ mod tests {
             counted_seconds: 0,
             paged_seconds: paged,
             awake_seconds: awake,
+            timer_counted: false,
             paper_seconds: 0,
             sittings: 1,
             page_turns: 0,
@@ -1192,6 +1194,28 @@ mod tests {
         for lang in Lang::ALL {
             assert!(!lang.strings().ppm.is_empty(), "{lang:?}");
         }
+    }
+
+    /// `fixed`: [`book`] of a fixed-layout book on the Kindle, 147 pages turned over 1694 s and no
+    /// word stated.
+    fn fixed() -> BookStat {
+        BookStat {
+            page_turns: 147,
+            on_kindle: true,
+            ..book(1_694, 1_694, 0)
+        }
+    }
+
+    #[test]
+    fn a_fixed_layout_book_states_pages_a_minute_and_no_words_but_its_file() {
+        let s = en();
+        let rows = reading_rows(&fixed(), StatsFrom::App, s);
+        let names: Vec<&str> = rows.iter().map(|(name, _)| *name).collect();
+        assert!(!names.contains(&s.words) && !names.contains(&s.characters));
+        assert_eq!(names.last(), Some(&s.on_the_kindle));
+        let speed = rows.iter().find(|(name, _)| *name == s.reading_speed);
+        assert_eq!(speed.map(|(_, said)| said.as_str()), Some("5.2 ppm"));
+        assert_eq!(reading_rows(&fixed(), StatsFrom::Kindle, s), rows);
     }
 
     #[test]

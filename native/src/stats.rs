@@ -44,9 +44,13 @@ pub struct BookStat {
     pub seconds: i64,
     /// `counted_seconds`: `Sitting`'s count under any [`StatsFrom`], `words`'s span on `Kindle`.
     pub counted_seconds: i64,
-    /// `paged_seconds`: the parts of `seconds` carrying `Measure::Paged` and `Measure::Awake`.
+    /// `paged_seconds`: the part of `seconds` carrying `Measure::Paged`; `awake_seconds`, the part
+    /// carrying `Measure::Awake`.
     pub paged_seconds: i64,
     pub awake_seconds: i64,
+    /// `timer_counted`: whether the Kindle's reading timer counted any sitting of this book, one
+    /// carrying `Measure::Counted` or `Measure::Timed`.
+    pub timer_counted: bool,
     /// `paper_seconds`: the part of `seconds` read on paper, off `q` rows, which state no word.
     pub paper_seconds: i64,
     pub sittings: i64,
@@ -136,6 +140,14 @@ impl BookStat {
         crate::paper::is_paper(&self.cde_key)
     }
 
+    /// `in_pages`: whether this book states its reading in pages, not words: a paper book, or one
+    /// the Kindle's timer counted no sitting of and whose sittings stated fewer words than pages
+    /// turned, as a fixed-layout book's do. Such a book's sittings are `Measure::Paged` and
+    /// `Measure::Awake`, whose words are their pages' own under either [`StatsFrom`].
+    pub fn in_pages(&self) -> bool {
+        self.is_paper() || (!self.timer_counted && self.words < self.page_turns)
+    }
+
     /// `can_restart`: whether `Record::restart` has anything to clear: `finished`, or progress.
     pub fn can_restart(&self) -> bool {
         self.finished || self.percent_shown() > 0
@@ -172,8 +184,10 @@ impl BookStat {
         self.words
     }
 
-    /// `time_left`: seconds left to read: `stated_time_left`, else the seconds a book's pages were
-    /// open over the share they cover, times the share ahead. `OldTimeLeft` states the same figure.
+    /// `time_left`: seconds left to read: `stated_time_left` under [`StatsFrom::Kindle`], else the
+    /// seconds a book's pages were open over the share they cover, times the share ahead. Those
+    /// are the timer's own figures under `Kindle`, which `OldTimeLeft` states; the sittings' under
+    /// `App`, and under both for a book [`Self::in_pages`], which the timer never learns.
     pub fn time_left(&self, from: StatsFrom) -> Option<i64> {
         if self.is_finished() {
             return Some(0);
@@ -186,8 +200,8 @@ impl BookStat {
         }
         let ahead = (100.0 - self.percent) / 100.0;
         let (read, covered) = match from {
-            StatsFrom::Kindle => (self.timer_seconds, self.timer_covered),
-            StatsFrom::App => (self.covered_seconds, self.covered),
+            StatsFrom::Kindle if !self.in_pages() => (self.timer_seconds, self.timer_covered),
+            _ => (self.covered_seconds, self.covered),
         };
         // `covered` or `read` at zero leaves nothing to project from.
         if covered <= 0.0 || read <= 0 {
@@ -1259,6 +1273,7 @@ fn fresh(extent: i64, found: &record::Book, day: i64) -> BookStat {
         counted_seconds: 0,
         paged_seconds: 0,
         awake_seconds: 0,
+        timer_counted: false,
         paper_seconds: 0,
         sittings: 0,
         page_turns: 0,
@@ -1365,7 +1380,7 @@ fn credit(book: &mut BookStat, s: &sitting::Sitting, day: i64, secs: i64, words:
         book.paper_seconds += s.seconds;
     }
     match s.measure {
-        Measure::Counted | Measure::Timed => {}
+        Measure::Counted | Measure::Timed => book.timer_counted = true,
         Measure::Paged => book.paged_seconds += secs,
         Measure::Awake => book.awake_seconds += secs,
     }
@@ -3362,6 +3377,127 @@ pub(crate) mod tests {
             Some(41_400),
             "the projection stood"
         );
+    }
+
+    /// A fixed-layout book read in two sittings the timer counted neither of, each
+    /// `Measure::Paged` and stating no words, the book standing at 27 %; `covered` is each
+    /// sitting's share of the book, 0 on rows parsed before a fixed-layout page covered any.
+    fn fixed_layout(covered: [f64; 2]) -> Record {
+        let mut record = Record::default();
+        record.books.push(crate::record::Book {
+            extent: 407,
+            title: "からだ思いの藤井弁当".into(),
+            percent: 27.350427,
+            ..Default::default()
+        });
+        let sittings = [
+            ("2026-12-06T21:00:00", "2026-12-06T21:10:11", 21, 611, 23),
+            ("2026-12-06T22:00:00", "2026-12-06T22:10:01", 22, 601, 28),
+        ];
+        for ((started, ended, hour, secs, turns), covered) in sittings.into_iter().zip(covered) {
+            record.sittings.push(sitting::Sitting {
+                started_at: started.into(),
+                ended_at: ended.into(),
+                end_position: 407,
+                seconds: secs,
+                page_turns: turns,
+                hours: vec![(hour, secs)],
+                measure: Measure::Paged,
+                paged_seconds: secs,
+                covered,
+                ..sitting::Sitting::default()
+            });
+        }
+        record
+    }
+
+    /// The one book `record` holds, built under `from`.
+    fn the_book(record: &Record, from: StatsFrom) -> BookStat {
+        let stats = Stats::build(
+            record,
+            day(2026, 12, 7),
+            true,
+            from,
+            SittingFloor::OneMinute,
+        );
+        assert_eq!(stats.books.len(), 1);
+        stats.books[0].clone()
+    }
+
+    #[test]
+    fn a_fixed_layout_book_reads_in_pages_and_projects_off_them_under_either_figures() {
+        let record = fixed_layout([0.15, 0.10]);
+        for from in [StatsFrom::Kindle, StatsFrom::App] {
+            let book = the_book(&record, from);
+            assert!(book.in_pages(), "{from:?}");
+            // 1212 s over a quarter of the book, times the 72.6 % ahead.
+            assert_eq!(book.time_left(from), Some(3522), "{from:?}");
+            let ppm = book.ppm(from).expect("a speed in pages");
+            assert!((ppm - 51.0 * 60.0 / 1212.0).abs() < 1e-9, "{from:?}: {ppm}");
+            assert_eq!(book.wpm(from), None, "{from:?}");
+        }
+    }
+
+    /// Rows that cover no page, as every one parsed before a fixed-layout page covered its
+    /// step, leave nothing to project from.
+    #[test]
+    fn a_fixed_layout_book_whose_rows_cover_nothing_states_no_time_left() {
+        let record = fixed_layout([0.0, 0.0]);
+        for from in [StatsFrom::Kindle, StatsFrom::App] {
+            let book = the_book(&record, from);
+            assert!(book.in_pages(), "{from:?}");
+            assert_eq!(book.time_left(from), None, "{from:?}");
+        }
+    }
+
+    /// A book the timer counted reads in words, and keeps the timer's own figures under
+    /// [`StatsFrom::Kindle`].
+    #[test]
+    fn a_book_the_timer_counted_keeps_the_timers_figures() {
+        let mut record = fixed_layout([0.15, 0.10]);
+        record.books[0].timer_ms = 3_600_000;
+        record.books[0].timer_covered = 0.5;
+        for s in &mut record.sittings {
+            s.measure = Measure::Counted;
+            s.words = 2_000;
+        }
+        let kindle = the_book(&record, StatsFrom::Kindle);
+        assert!(!kindle.in_pages());
+        // 3600 s over half the book, times the 72.6 % ahead.
+        assert_eq!(kindle.time_left(StatsFrom::Kindle), Some(5230));
+        let app = the_book(&record, StatsFrom::App);
+        assert!(!app.in_pages());
+        assert_eq!(app.time_left(StatsFrom::App), Some(3522));
+    }
+
+    /// `in_pages` holds on a paper book, and on one the timer counted no sitting of that turned
+    /// more pages than it stated words, under either figures; never on a book the timer
+    /// counted, nor on one with no sitting.
+    #[test]
+    fn a_book_reads_in_pages_where_its_sittings_state_pages_and_no_words() {
+        let paper = BookStat {
+            cde_key: "paper-20261126T154512".into(),
+            ..BookStat::default()
+        };
+        assert!(paper.in_pages());
+        assert!(!BookStat::default().in_pages(), "a book with no sitting");
+
+        // A reflowable book flicked through in two timed sittings: no words off the Kindle's
+        // figures, the 3,585 its turn lines state off the app's.
+        let mut flicked = fixed_layout([0.0, 0.0]);
+        for (s, words) in flicked.sittings.iter_mut().zip([679, 2_906]) {
+            s.measure = Measure::Timed;
+            s.timed_seconds = s.seconds;
+            s.timed_words = words;
+        }
+        // A fixed-layout book an older parse credited a picture's element or two.
+        let mut stray = fixed_layout([0.0, 0.0]);
+        stray.sittings[0].words = 4;
+        stray.sittings[0].paged_words = 4;
+        for from in [StatsFrom::Kindle, StatsFrom::App] {
+            assert!(!the_book(&flicked, from).in_pages(), "{from:?}");
+            assert!(the_book(&stray, from).in_pages(), "{from:?}");
+        }
     }
 
     #[test]

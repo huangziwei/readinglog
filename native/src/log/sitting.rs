@@ -133,6 +133,43 @@ pub struct Stretch {
     pub to: f64,
 }
 
+/// Stretches in the making: those closed, and the one open with whether a turn
+/// moved it.
+#[derive(Debug, Clone, Default)]
+struct Stretches {
+    closed: Vec<Stretch>,
+    open: Option<(f64, f64, bool)>,
+}
+
+impl Stretches {
+    /// Fold `at` in: `jumped` closes the open stretch and opens one at `at`, else `at`
+    /// extends the open stretch and sets it turned. [`Stretches::covered`] drops a
+    /// stretch holding no turn.
+    fn to(&mut self, at: f64, jumped: bool) {
+        match self.open {
+            // `to` holds the progress before this one, which is the page left; `at`
+            // is the destination.
+            Some((from, to, turned)) if jumped => {
+                if turned {
+                    self.closed.push(Stretch { from, to });
+                }
+                self.open = Some((at, at, false));
+            }
+            Some((from, _, _)) => self.open = Some((from, at, true)),
+            None => self.open = Some((at, at, !jumped)),
+        }
+    }
+
+    /// The closed stretches, and the open one closed at its last progress where it turned.
+    fn covered(&self) -> Vec<Stretch> {
+        let mut out = self.closed.clone();
+        if let Some((from, to, true)) = self.open {
+            out.push(Stretch { from, to });
+        }
+        out
+    }
+}
+
 /// One parsed sitting.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sitting {
@@ -153,7 +190,8 @@ pub struct Sitting {
     pub asin: Option<String>,
     /// How far into the book the sitting ended, as a fraction, off `%Left`.
     pub progress: Option<f64>,
-    /// The stretches this sitting covered, in reading order, empty where no line stated progress.
+    /// The stretches this sitting covered, in reading order: off `%Left`, or off the pages'
+    /// own positions where every page is one position wide. Empty where neither states one.
     pub stretches: Vec<Stretch>,
     /// Seconds left in the book as it closed, off `NewTimeLeft`.
     pub time_left: Option<i64>,
@@ -169,7 +207,8 @@ pub struct Sitting {
     pub paged_seconds: i64,
     /// The words on those pages, inside [40, 900] a minute or not.
     pub paged_words: i64,
-    /// The share of the book those same pages cover, summed page by page.
+    /// The share of the book those same pages cover, summed page by page: a page's own
+    /// span, or for a page one position wide the step a turn took from it.
     pub covered: f64,
     /// The book's reading counter where this sitting began, `None` with `end_counter_ms`.
     pub start_counter_ms: Option<i64>,
@@ -590,7 +629,11 @@ struct Open {
     began: Moment,
     /// `Metric::Forward` turns, apart from `page_turns`.
     metric_turns: i64,
-    /// `Metric::Page` words on the pages `paged_secs` counted.
+    /// Whether a `Metric::Forward` or `Metric::Back` came since the last `Metric::Page`,
+    /// which makes that page one a turn led to.
+    turned: bool,
+    /// `Metric::Page` words on the pages `paged_secs` counted, a page one position wide
+    /// holding none.
     metric_words: i64,
     /// Whether a `Start` made the first observation's `IntervalTime` this sitting's.
     vouched: bool,
@@ -609,16 +652,21 @@ struct Open {
     /// Milliseconds `paged_secs` admits.
     paged_total_ms: i64,
     paged_hours_ms: [i64; 24],
-    /// `share_of` summed over the pages `paged_secs` counted.
+    /// [`Page::share_to`] summed over the pages `paged_secs` counted.
     covered: f64,
     open_page: Option<Page>,
+    /// The pages stating both positions: those one position wide, and those wider.
+    point_pages: i64,
+    span_pages: i64,
     /// The last `cde_key` named while the sitting was open.
     asin: Option<String>,
     /// The last `%Left` a line stated for `end_position`.
     progress: Option<f64>,
-    /// The stretches closed, and the one open with whether it turned.
-    stretches: Vec<Stretch>,
-    open_stretch: Option<(f64, f64, bool)>,
+    /// The stretches `%Left` traces.
+    stretches: Stretches,
+    /// The stretches the pages' own positions trace, every page a turn led to
+    /// continuing one.
+    paged_stretches: Stretches,
     /// The last `NewTimeLeft` a line stated for `end_position`.
     time_left: Option<i64>,
     /// The last `TotalWPM` a line stated for `end_position`.
@@ -652,6 +700,7 @@ impl Open {
             seen_at: from.clone(),
             last: from,
             metric_turns: 0,
+            turned: false,
             metric_words: 0,
             vouched,
             floor,
@@ -665,40 +714,15 @@ impl Open {
             paged_hours_ms: [0; 24],
             covered: 0.0,
             open_page: None,
+            point_pages: 0,
+            span_pages: 0,
             asin: None,
             progress: None,
-            stretches: Vec::new(),
-            open_stretch: None,
+            stretches: Stretches::default(),
+            paged_stretches: Stretches::default(),
             time_left: None,
             stated_wpm: None,
         }
-    }
-
-    /// Fold `at` into the stretches: `jumped` closes the open stretch and opens one at
-    /// `at`, else `at` extends the open stretch and sets it turned.
-    /// [`Open::covered`] drops a stretch holding no turn.
-    fn stretch_to(&mut self, at: f64, jumped: bool) {
-        match self.open_stretch {
-            // `to` holds the progress of the line before this one, which is the
-            // page left; `at` is the destination.
-            Some((from, to, turned)) if jumped => {
-                if turned {
-                    self.stretches.push(Stretch { from, to });
-                }
-                self.open_stretch = Some((at, at, false));
-            }
-            Some((from, _, _)) => self.open_stretch = Some((from, at, true)),
-            None => self.open_stretch = Some((at, at, !jumped)),
-        }
-    }
-
-    /// [`Open::stretches`] with the open stretch closed at its last progress, where it turned.
-    fn covered(&self) -> Vec<Stretch> {
-        let mut out = self.stretches.clone();
-        if let Some((from, to, true)) = self.open_stretch {
-            out.push(Stretch { from, to });
-        }
-        out
     }
 
     /// Book an interval's counted reading against the clock hours it ran
@@ -850,28 +874,47 @@ impl Open {
             }
         }
         match m {
-            Metric::Forward => self.metric_turns += 1,
-            Metric::Back => {}
-            Metric::Close => self.open_page = None,
+            Metric::Forward => {
+                self.metric_turns += 1;
+                self.turned = true;
+            }
+            Metric::Back => self.turned = true,
+            Metric::Close => {
+                self.open_page = None;
+                self.turned = false;
+            }
             Metric::Page { words, start, end } => {
-                if let Some(page) = self.open_page.take() {
-                    // `Awake::bound`: the interval less the sleeps it states.
-                    let counts = paged_secs(awake.bound(page.at.abs, now.abs)) * 1000;
-                    self.paged_total_ms += counts;
-                    // No words where `counts` is zero or `redraw` repeats `start`.
-                    let redraw = *start >= 0 && *start == page.start;
-                    if counts > 0 && !redraw {
-                        self.metric_words += page.words;
-                        self.covered += share_of(page.start, page.end, self.end_position);
-                    }
-                    credit_awake(&mut self.paged_hours_ms, awake, &page.at, now, counts);
-                }
-                self.open_page = Some(Page {
+                let turned = std::mem::take(&mut self.turned);
+                let page = Page {
                     at: now.clone(),
                     words: *words,
                     start: *start,
                     end: *end,
-                });
+                };
+                // A redraw repeats `start`, and moves the reader nowhere.
+                let redraw = self
+                    .open_page
+                    .as_ref()
+                    .is_some_and(|open| page.start >= 0 && page.start == open.start);
+                if let Some(open) = self.open_page.take() {
+                    // `Awake::bound`: the interval less the sleeps it states.
+                    let counts = paged_secs(awake.bound(open.at.abs, now.abs)) * 1000;
+                    self.paged_total_ms += counts;
+                    if counts > 0 && !redraw {
+                        self.metric_words += open.words_on();
+                        self.covered += open.share_to(&page, turned, self.end_position);
+                    }
+                    credit_awake(&mut self.paged_hours_ms, awake, &open.at, now, counts);
+                }
+                if !redraw && let Some(at) = page.progress(self.end_position) {
+                    self.paged_stretches.to(at, !turned);
+                }
+                match page.width() {
+                    Some(0) => self.point_pages += 1,
+                    Some(_) => self.span_pages += 1,
+                    None => {}
+                }
+                self.open_page = Some(page);
             }
         }
     }
@@ -981,7 +1024,13 @@ impl Open {
     /// The sitting as a sitting, its [`Measure`] the first of the four with a
     /// figure.
     fn finish(self, awake: &Awake) -> Sitting {
-        let stretches = self.covered();
+        // `%Left` is rare on a book of pages one position wide, and counts its pages: such
+        // a sitting states its stretches by its pages' positions.
+        let paged = self.paged_stretches.covered();
+        let stretches = match self.point_pages > 0 && self.span_pages == 0 && !paged.is_empty() {
+            true => paged,
+            false => self.stretches.covered(),
+        };
         let counted = (self.time_hi - self.time_lo.unwrap_or(self.time_hi)) / 1000;
         let timed = self.interval_total_ms / 1000;
         let paged = self.paged_total_ms / 1000;
@@ -1044,13 +1093,45 @@ impl Open {
 struct Page {
     at: Moment,
     words: i64,
-    /// The page's own span, which `share_of` reads as its share of the book.
+    /// The first and last positions the screen shows, -1 where the metric names none.
     start: i64,
     end: i64,
 }
 
-/// The share of `extent` one page's own span covers, zero where `extent` or
-/// either end is unstated.
+impl Page {
+    /// How many positions past `start` the screen runs: 0 for a fixed-layout page or a
+    /// picture, `None` where either position is unstated.
+    fn width(&self) -> Option<i64> {
+        (self.start >= 0 && self.end >= 0).then(|| (self.end - self.start).abs())
+    }
+
+    /// The words on the screen: none on one a position wide, whose `words_count`
+    /// counts elements or nothing.
+    fn words_on(&self) -> i64 {
+        match self.width() {
+            Some(0) => 0,
+            _ => self.words,
+        }
+    }
+
+    /// The share of `extent` the screen covers: its own span, or, one position wide,
+    /// the step a turn took from it to `next`, a jump covering nothing.
+    fn share_to(&self, next: &Page, turned: bool, extent: i64) -> f64 {
+        match self.width() {
+            Some(0) if turned => share_of(self.start, next.start, extent),
+            Some(0) => 0.0,
+            _ => share_of(self.start, self.end, extent),
+        }
+    }
+
+    /// Where the screen puts the reader, as a fraction of `extent`.
+    fn progress(&self, extent: i64) -> Option<f64> {
+        (self.start >= 0 && extent > 0).then(|| self.start.min(extent) as f64 / extent as f64)
+    }
+}
+
+/// The share of `extent` between two positions, zero where `extent` or either
+/// position is unstated.
 fn share_of(from: i64, to: i64, extent: i64) -> f64 {
     match extent > 0 && from >= 0 && to >= 0 {
         true => (to - from).abs() as f64 / extent as f64,
@@ -1416,7 +1497,7 @@ pub fn parse_restating<'a>(
         }
         if let Some(left) = percent_left(line, cur.end_position) {
             cur.progress = Some(1.0 - left);
-            cur.stretch_to(1.0 - left, obs.jumped);
+            cur.stretches.to(1.0 - left, obs.jumped);
         }
         if let Some(secs) = time_left(line, cur.end_position) {
             cur.time_left = Some(secs);
@@ -2087,6 +2168,201 @@ mod tests {
     /// A `powerd` LIPC event at `hhmmss`.
     fn power(hhmmss: &str, name: &str) -> String {
         format!("260807:{hhmmss} powerd[1]: I lipc:evts:name={name}, origin=com.lab126.powerd")
+    }
+
+    /// The `OpenBook` a Colorsoft wrote opening a fixed-layout book, its counter at zero.
+    fn fixed_open(hhmmss: &str) -> String {
+        format!(
+            "260901:{hhmmss} cvm[4024]: I ReadingTimerController:Information::OpenBook,\
+             CurrentVersionUsed:0,StoredBookData:null,Title:<private>,Asin:<private>;"
+        )
+    }
+
+    /// A fixed-layout page at `hhmmss` showing position `at`, as that Colorsoft wrote
+    /// one: one position wide, no words.
+    fn fixed_page(hhmmss: &str, at: i64) -> String {
+        format!(
+            "260901:{hhmmss} fastmetrics[4690]: D fastmetrics:KindleFastMetricsPublisher:[1.0]: \
+             Emitting a new record. SchemaName[ereader_book_consume_content], Fields[{{ \
+             \"context\" : \"Book:Reading:MainContent\", \"end_position\" : {at}, \
+             \"span_type\" : \"Text\", \"start_position\" : {at}, \"words_count\" : 0 }} ]. :"
+        )
+    }
+
+    /// A turn at `hhmmss` on that Colorsoft's stack, `action` naming its way.
+    fn tap(hhmmss: &str, action: &str) -> String {
+        format!(
+            "260901:{hhmmss} fastmetrics[4690]: D fastmetrics:KindleFastMetricsPublisher:[1.0]: \
+             Emitting a new record. SchemaName[ereader_book_linear_page_actions], Fields[{{ \
+             \"action_id\" : \"{action}\", \"context\" : \"Book:Reading:MainContent\" }} ]. :"
+        )
+    }
+
+    /// The timer's line on that fixed-layout book, 561 positions over 81 pages, `read`
+    /// of the pages behind the reader: no counter, and no time left.
+    fn learning(hhmmss: &str, read: i64) -> String {
+        format!(
+            "260901:{hhmmss} cvm[4024]: I ReadingTimerController:Information::\
+             EndPos:YJPosition: AYkIAAAAAAAA:561,PosLeft:532,%Left:{},CurrentPagePosDiff:0,\
+             TimeForPage:-4.0,PosPassed:false,DataSufficient:YES,\
+             NextTOCEntryPosition:YJPosition: AcYDAAAAAAAA:42,NextTOCEntryLength:17,\
+             NextTOCEntryLevel:0,NextTOCEntryType:null,CurrentPos:YJPosition: AfwEAAAAAAAA:29,\
+             EndPos:YJPosition: AcYDAAAAAAAA:42,PosLeft:13,%Left:0.024691358024691357,\
+             CurrentPagePosDiff:0,TimeForPage:-4.0,PosPassed:false,DataSufficient:YES,\
+             TimeLeftInBookString:Learning reading speed...,\
+             TimeLeftInSectionString:Learning reading speed...;",
+            (81 - read) as f64 / 81.0
+        )
+    }
+
+    /// The one sitting `lines` make.
+    fn only_sitting(lines: &[String]) -> Sitting {
+        let out = parse_sittings(lines.iter().map(String::as_str), &[]);
+        assert_eq!(out.len(), 1, "one sitting");
+        out[0].clone()
+    }
+
+    /// `stretches` in positions of that book's 561.
+    fn at_positions(stretches: &[Stretch]) -> Vec<(i64, i64)> {
+        let at = |share: f64| (share * 561.0).round() as i64;
+        stretches.iter().map(|s| (at(s.from), at(s.to))).collect()
+    }
+
+    /// `covered`, which sums shares in `f64`, against `want` positions of 561.
+    fn covers(sitting: &Sitting, want: f64) {
+        let want = want / 561.0;
+        assert!(
+            (sitting.covered - want).abs() < 1e-12,
+            "covered {} against {want}",
+            sitting.covered
+        );
+    }
+
+    /// Each counted fixed-layout page covers the step its turn took, none holds a word,
+    /// and the pages trace the stretch the timer's one `%Left` cannot.
+    #[test]
+    fn a_fixed_layout_sitting_covers_the_steps_its_turns_took() {
+        let s = only_sitting(&[
+            fixed_open("115334"),
+            fixed_page("115336", 0),
+            tap("115340", "NextPageWithTap"),
+            fixed_page("115340", 5),
+            tap("115345", "NextPageWithTap"),
+            fixed_page("115345", 8),
+            tap("115346", "NextPageWithTap"),
+            fixed_page("115346", 12),
+            tap("115352", "NextPageWithTap"),
+            fixed_page("115352", 15),
+            learning("115400", 5),
+        ]);
+        assert_eq!(s.end_position, 561);
+        assert_eq!(s.measure, Measure::Paged);
+        // 0 stood 4 s, 5 stood 5 s, 8 a second and 12 six; 15 is left open.
+        assert_eq!(s.seconds, 15);
+        assert_eq!(s.page_turns, 4);
+        assert_eq!((s.words, s.paged_words), (0, 0));
+        // 0 to 5, 5 to 8 and 12 to 15; 8 to 12 was flicked past.
+        covers(&s, 5.0 + 3.0 + 3.0);
+        assert_eq!(at_positions(&s.stretches), [(0, 15)]);
+        // `%Left` counts pages.
+        let progress = s.progress.expect("the timer's progress");
+        assert!((progress - 5.0 / 81.0).abs() < 1e-9, "{progress}");
+    }
+
+    /// A page no turn led to is a jump: the page left covers nothing, and the pages
+    /// open a new stretch.
+    #[test]
+    fn a_fixed_layout_page_left_by_no_turn_covers_nothing_and_opens_a_stretch() {
+        let s = only_sitting(&[
+            fixed_open("115334"),
+            fixed_page("115336", 0),
+            tap("115340", "NextPageWithTap"),
+            fixed_page("115340", 5),
+            fixed_page("115345", 200),
+            tap("115350", "NextPageWithSwipe"),
+            fixed_page("115350", 205),
+            tap("115355", "NextPageWithSwipe"),
+            fixed_page("115355", 209),
+            learning("115400", 30),
+        ]);
+        covers(&s, 5.0 + 5.0 + 4.0);
+        assert_eq!(at_positions(&s.stretches), [(0, 5), (200, 209)]);
+    }
+
+    /// A back turn carries the same stretch back, and its page covers its step.
+    #[test]
+    fn a_back_turn_continues_a_fixed_layout_stretch() {
+        let s = only_sitting(&[
+            fixed_open("115334"),
+            fixed_page("115336", 0),
+            tap("115340", "NextPageWithTap"),
+            fixed_page("115340", 5),
+            tap("115345", "PrevPageWithTap"),
+            fixed_page("115345", 0),
+            tap("115350", "NextPageWithTap"),
+            fixed_page("115350", 5),
+            tap("115355", "NextPageWithTap"),
+            fixed_page("115355", 8),
+            learning("115400", 2),
+        ]);
+        assert_eq!(at_positions(&s.stretches), [(0, 8)]);
+        covers(&s, 5.0 + 5.0 + 5.0 + 3.0);
+        assert_eq!(s.page_turns, 3, "a back turn counted as a page forward");
+    }
+
+    /// A sitting no turn moved traces no stretch of its own, and keeps the timer's point.
+    #[test]
+    fn a_fixed_layout_sitting_no_turn_moved_keeps_the_timers_point() {
+        let s = only_sitting(&[
+            fixed_open("115334"),
+            fixed_page("115336", 0),
+            // A redraw of the same page.
+            fixed_page("115345", 0),
+            learning("115400", 1),
+        ]);
+        assert_eq!(s.seconds, 9);
+        covers(&s, 0.0);
+        let at = s.progress.expect("the timer's progress");
+        assert_eq!(s.stretches, [Stretch { from: at, to: at }]);
+    }
+
+    /// A forward turn at `hhmmss` on the same day as `page`.
+    fn forward(hhmmss: &str) -> String {
+        format!(
+            "260807:{hhmmss} fastmetrics[9842]: D fastmetrics: Emitting a new record. \
+             SchemaName[ereader_book_linear_page_actions], Fields[{{ \
+             \"action_id\" : \"NextPageWithSwipe\" }} ]. :"
+        )
+    }
+
+    /// A picture in a reflowable book is one position wide too: its one element is no
+    /// word, and it covers the step to the page its turn led to. The text pages either
+    /// side keep their own spans, and the timer's `%Left` the stretches.
+    #[test]
+    fn a_picture_in_a_reflowable_book_states_no_word_and_covers_its_step() {
+        let lines = [
+            page("101500", 7_390_020),
+            spanned_page("101500", 300, 1000, 1301),
+            forward("101530"),
+            spanned_page("101530", 1, 1302, 1302),
+            forward("101600"),
+            spanned_page("101600", 250, 1305, 1556),
+            spanned_page("101630", 120, 1557, 1800),
+        ];
+        let out = parse_sittings(lines.iter().map(String::as_str), &[]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(
+            out[0].paged_words, 550,
+            "a picture's element counted as a word"
+        );
+        let want = (301.0 + 3.0 + 251.0) / 148_207.0;
+        assert!(
+            (out[0].covered - want).abs() < 1e-12,
+            "covered {} against {want}",
+            out[0].covered
+        );
+        let at = 1.0 - 0.645;
+        assert_eq!(out[0].stretches, [Stretch { from: at, to: at }]);
     }
 
     #[test]
