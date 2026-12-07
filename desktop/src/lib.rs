@@ -6,6 +6,7 @@ pub mod app;
 pub mod device;
 pub mod edits;
 pub mod import;
+pub mod kindle_build;
 pub mod kindles;
 pub mod metadata;
 pub mod notes;

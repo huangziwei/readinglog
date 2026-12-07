@@ -23,6 +23,7 @@ use crate::device::mtp::transport::InUse;
 use crate::device::{self, DeviceInfo};
 use crate::edits::{self, HighlightId};
 use crate::import::{self, Imported};
+use crate::kindle_build::{self, Built, Carried};
 use crate::metadata;
 use crate::notes;
 use crate::paper;
@@ -285,8 +286,9 @@ fn elsewhere(serial: &str, quiet: bool, w: &screen::Words) -> Synced {
 }
 
 /// `sync_kindle` syncs the Kindle `serial` names off the window's thread, as `import::kindle` does,
-/// `phase` told the card's line as each half starts, failing with the card's line naming what
-/// stopped it; `quiet` flashes nothing where nothing came in.
+/// the Kindle build the app's resources carry written onto it where it runs another, `phase` told
+/// the card's line as each part starts, failing with the card's line naming what stopped it;
+/// `quiet` flashes nothing where nothing came in.
 #[tauri::command]
 async fn sync_kindle(
     app: AppHandle,
@@ -308,9 +310,18 @@ async fn sync_kindle(
     }
     let _ = phase.send(w.syncing_in.to_string());
     let at = ws.clone();
+    let resources = app.path().resource_dir().ok();
     let done = match tauri::async_runtime::spawn_blocking(move || {
-        import::kindle(&at, &device, || {
-            let _ = phase.send(w.syncing_out.to_string());
+        // `carried`: the Kindle build `./build.sh all` staged with this app, where it is whole.
+        let carried = resources.and_then(|dir| {
+            Carried::of(&dir.join(kindle_build::CARRIED), env!("CARGO_PKG_VERSION"))
+        });
+        import::kindle(&at, &device, carried.as_ref(), |next| {
+            let line = match next {
+                import::Phase::Out => w.syncing_out,
+                import::Phase::Build => w.syncing_build,
+            };
+            let _ = phase.send(line.to_string());
         })
     })
     .await
@@ -323,9 +334,10 @@ async fn sync_kindle(
         Err(err) => return Err(stopped(&stopped_by(&err, w))),
     };
     let (_, secs) = date::now();
-    let card = w.synced.replace(
-        "{t}",
+    let card = synced_line(
+        w,
         &format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60),
+        &done.build,
     );
     let came = &done.imported;
     let flash = match quiet && came.sittings + came.books + came.highlights == 0 {
@@ -338,6 +350,17 @@ async fn sync_kindle(
         refused: false,
         act: String::new(),
     })
+}
+
+/// `synced_line`: the card's line after a sync at `at`, with what became of the build the app
+/// carries where it went onto the Kindle or could not.
+fn synced_line(w: &screen::Words, at: &str, build: &Built) -> String {
+    let synced = w.synced.replace("{t}", at);
+    match build {
+        Built::Put => format!("{synced} · {}", w.build_put),
+        Built::Failed(why) => format!("{synced} · {}", w.build_failed.replace("{why}", why)),
+        Built::Unheld | Built::Same => synced,
+    }
 }
 
 /// `stopped_by`: what stopped a sync, `err`: `w.in_use` where another app holds the Kindle.
@@ -1119,6 +1142,26 @@ mod tests {
                 act: String::new(),
             }
         );
+    }
+
+    #[test]
+    fn a_synced_line_says_the_build_went_on_the_kindle_or_why_not_and_nothing_where_it_stood() {
+        for lang in readinglog_native::lang::Lang::ALL {
+            let w = screen::Words::of(lang);
+            let synced = w.synced.replace("{t}", "21:05");
+            assert_eq!(synced_line(w, "21:05", &Built::Unheld), synced);
+            assert_eq!(synced_line(w, "21:05", &Built::Same), synced);
+            assert_eq!(
+                synced_line(w, "21:05", &Built::Put),
+                format!("{synced} · {}", w.build_put)
+            );
+            let cut = synced_line(w, "21:05", &Built::Failed("the cable came out".into()));
+            assert!(
+                cut.starts_with(&synced) && cut.ends_with("the cable came out"),
+                "{lang:?}: {cut}"
+            );
+            assert!(!w.syncing_build.is_empty() && !w.build_put.is_empty());
+        }
     }
 
     #[test]

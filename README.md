@@ -71,5 +71,5 @@ A longer and more detailed explanation can be found in [the release note of v0.3
 There's also [a macOS app](https://github.com/huangziwei/readinglog/releases/tag/v0.4.0) for backups, writing and editing notes and highlights. But it needs to be built from source:
 
 ```sh
-./build.sh desktop
+./build.sh all
 ```

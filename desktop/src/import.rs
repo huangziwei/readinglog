@@ -1,6 +1,7 @@
 //! [`kindle`] and [`backup`] keep what they read under the `backups/` of its Kindle's cut serial,
 //! the record the latest whole but both copies' written rows, `keep_latest` leaving one; [`folder`]
 //! and [`backup`] naming no Kindle fold by `backup::restore`; [`Elsewhere`] keeps a Kindle out.
+//! [`kindle`] also leaves a Kindle on the build the app carries.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -9,6 +10,7 @@ use anyhow::{Context, Result, anyhow};
 
 use crate::device::mass_storage::transport::MassStorageTransport;
 use crate::device::{DeviceInfo, TPath, Transport};
+use crate::kindle_build::{self, Built, Carried};
 use crate::metadata::{self, links};
 use crate::workspace::{BACKUPS, RECORD, Workspace, write_file, writing};
 use readinglog_native::backup::{self, About, Kind};
@@ -26,7 +28,7 @@ const ABOUT_NAME: &str = "about.tsv";
 const PICTURES: &str = readinglog_native::covers::COVERS_DIR;
 
 /// `APP_DIR`: the app's own folder on a Kindle, from the volume or storage root.
-const APP_DIR: &str = "extensions/readinglog";
+pub(crate) const APP_DIR: &str = "extensions/readinglog";
 
 /// `Imported`: what one import did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -45,12 +47,21 @@ pub struct Imported {
     pub about: About,
 }
 
-/// `Synced`: what one sync of a Kindle did: its import, and whether its own `sessions.tsv` was
-/// written.
+/// `Synced`: what one sync of a Kindle did: its import, whether its own `sessions.tsv` was
+/// written, and what became of the build the app carries.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Synced {
     pub imported: Imported,
     pub put: bool,
+    pub build: Built,
+}
+
+/// `Phase`: what a sync turns to once the Kindle's record is in: `Out`, giving the notes back, then
+/// `Build`, writing the build the app carries where the Kindle runs another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Out,
+    Build,
 }
 
 /// `Elsewhere`: why a Kindle's record stays out of a workspace: the workspace holds another Kindle,
@@ -121,17 +132,38 @@ pub fn backup(ws: &Workspace, from: &Path) -> Result<Imported> {
 static SYNCING: Mutex<()> = Mutex::new(());
 
 /// `kindle` syncs the Kindle `device` names over one session, after any sync running: its record
-/// and covers imported under its cut serial, `putting` called, then [`put_back`] writing the
-/// workspace copy's rows onto it.
-pub fn kindle(ws: &Workspace, device: &DeviceInfo, putting: impl FnOnce()) -> Result<Synced> {
+/// and covers imported under its cut serial, then [`put_back`] writing the workspace copy's rows
+/// onto it, then `carried`, the build the app carries, written onto it by [`kindle_build::put`],
+/// `phase` told as each of the last two starts. Writing the build comes after the data, and a
+/// failure there is answered in [`Synced::build`], the data standing.
+pub fn kindle(
+    ws: &Workspace,
+    device: &DeviceInfo,
+    carried: Option<&Carried>,
+    phase: impl Fn(Phase),
+) -> Result<Synced> {
     let serial = backup::cut_serial(&device.serial);
     admit(ws, &serial)?;
     let _one = SYNCING.lock().unwrap_or_else(PoisonError::into_inner);
     let transport = device.open_transport()?;
     let imported = take(ws, Some(&serial), transport.as_ref())?;
-    putting();
+    phase(Phase::Out);
     let put = put_back(ws, &serial, transport.as_ref())?;
-    Ok(Synced { imported, put })
+    let build = match carried {
+        None => Built::Unheld,
+        Some(carried) => {
+            match kindle_build::put(carried, transport.as_ref(), || phase(Phase::Build)) {
+                Ok(true) => Built::Put,
+                Ok(false) => Built::Same,
+                Err(err) => Built::Failed(format!("{err:#}")),
+            }
+        }
+    };
+    Ok(Synced {
+        imported,
+        put,
+        build,
+    })
 }
 
 /// `put_back` writes the workspace copy's written rows for `serial` and the workspace's `l` rows
@@ -573,7 +605,7 @@ mod tests {
     fn a_kindle_is_kept_whole_under_its_cut_serial_and_twice_adds_nothing() {
         let ws = Workspace::create(&scratch("import-kindle")).unwrap();
         let root = kindle_dir("import-kindle-volume", &one());
-        let first = kindle(&ws, &plugged(&root, "G003H21234567890"), || {})
+        let first = kindle(&ws, &plugged(&root, "G003H21234567890"), None, |_| {})
             .unwrap()
             .imported;
         assert!(!first.again);
@@ -593,7 +625,7 @@ mod tests {
         assert_eq!(ws.record().sittings.len(), 1);
         assert!(!ws.backups().exists());
 
-        let second = kindle(&ws, &plugged(&root, "G003H21234567890"), || {})
+        let second = kindle(&ws, &plugged(&root, "G003H21234567890"), None, |_| {})
             .unwrap()
             .imported;
         assert!(second.again);
@@ -603,13 +635,42 @@ mod tests {
     }
 
     #[test]
+    fn a_sync_leaves_the_kindle_on_the_build_the_app_carries_after_its_data() {
+        let ws = Workspace::create(&scratch("import-build")).unwrap();
+        let root = kindle_dir("import-build-volume", &one());
+        let app = root.join(APP_DIR);
+        let staged = crate::kindle_build::tests::staged("import-build-staged", "0.4.2", b"ours");
+        let carried = Carried::of(&staged, "0.4.2").unwrap();
+        let phases = Mutex::new(Vec::new());
+        let told = |phase| phases.lock().unwrap().push(phase);
+        let first = kindle(&ws, &plugged(&root, "G000K1"), Some(&carried), told).unwrap();
+        assert_eq!(first.build, Built::Put);
+        assert_eq!(first.imported.sittings, 1, "the data came in first");
+        assert_eq!(*phases.lock().unwrap(), [Phase::Out, Phase::Build]);
+        assert_eq!(std::fs::read(app.join("bin/readinglog")).unwrap(), b"ours");
+        let stamp = crate::kindle_build::STAMP;
+        assert_eq!(
+            std::fs::read(app.join(stamp)).unwrap(),
+            std::fs::read(staged.join(stamp)).unwrap()
+        );
+        // Again: the Kindle runs it, and nothing is said of it.
+        phases.lock().unwrap().clear();
+        let again = kindle(&ws, &plugged(&root, "G000K1"), Some(&carried), told).unwrap();
+        assert_eq!(again.build, Built::Same);
+        assert_eq!(*phases.lock().unwrap(), [Phase::Out]);
+        // An app carrying no whole build reads nothing of the Kindle's.
+        let none = kindle(&ws, &plugged(&root, "G000K1"), None, |_| {}).unwrap();
+        assert_eq!(none.build, Built::Unheld);
+    }
+
+    #[test]
     fn a_kindle_keeps_one_backup_each_sync_taking_the_place_of_one_the_record_holds() {
         let ws = Workspace::create(&scratch("import-one")).unwrap();
         let mut on = one();
         let root = kindle_dir("import-one-volume", &on);
         let dir = root.join(APP_DIR);
         let synced = |ws: &Workspace| {
-            kindle(ws, &plugged(&root, "G000K1"), || {})
+            kindle(ws, &plugged(&root, "G000K1"), None, |_| {})
                 .unwrap()
                 .imported
         };
@@ -638,7 +699,7 @@ mod tests {
         read.timer_covered = 1.0;
         let mut on = record_of(vec![read], vec![sitting("2026-09-01T09:00:00", 100, 600)]);
         let root = kindle_dir("import-again-volume", &on);
-        kindle(&ws, &plugged(&root, "G000K1"), || {}).unwrap();
+        kindle(&ws, &plugged(&root, "G000K1"), None, |_| {}).unwrap();
 
         // `on` as the Kindle holds it since: restarted and read past the
         // restart, off the Kindle, its timer moved on.
@@ -653,7 +714,7 @@ mod tests {
         on.sittings.push(sitting("2026-09-05T09:00:00", 100, 60));
         on.save(&root.join("extensions").join("readinglog"))
             .unwrap();
-        kindle(&ws, &plugged(&root, "G000K1"), || {}).unwrap();
+        kindle(&ws, &plugged(&root, "G000K1"), None, |_| {}).unwrap();
 
         let held = ws.record();
         let book = &held.books[0];
@@ -696,7 +757,8 @@ mod tests {
         kindle(
             &ws,
             &plugged(&kindle_dir("import-latest-volume", &one()), "G000K1"),
-            || {},
+            None,
+            |_| {},
         )
         .unwrap();
         assert_eq!(ws.record().sittings.len(), 1, "the latest backup stands");
@@ -722,14 +784,18 @@ mod tests {
         let whole = std::fs::read_to_string(&file).unwrap();
         // `file` missing beside a whole `partial`.
         std::fs::rename(&file, &partial).unwrap();
-        let done = kindle(&ws, &plugged(&root, serial), || {}).unwrap();
+        let done = kindle(&ws, &plugged(&root, serial), None, |_| {}).unwrap();
         assert_eq!((done.imported.sittings, done.put), (1, true));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), whole);
         assert!(!partial.exists());
         // `file` cut short beside a whole `partial`.
         std::fs::write(&partial, &whole).unwrap();
         std::fs::write(&file, &whole[..whole.len() / 2]).unwrap();
-        assert!(kindle(&ws, &plugged(&root, serial), || {}).unwrap().put);
+        assert!(
+            kindle(&ws, &plugged(&root, serial), None, |_| {})
+                .unwrap()
+                .put
+        );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), whole);
         assert!(!partial.exists());
         // `partial` cut itself, or whole and no fuller copy of `file`: `file` stands.
@@ -737,7 +803,11 @@ mod tests {
         two.sittings.push(sitting("2026-09-02T09:00:00", 100, 600));
         for stale in [whole[..whole.len() - 3].to_string(), two.text()] {
             std::fs::write(&partial, &stale).unwrap();
-            assert!(!kindle(&ws, &plugged(&root, serial), || {}).unwrap().put);
+            assert!(
+                !kindle(&ws, &plugged(&root, serial), None, |_| {})
+                    .unwrap()
+                    .put
+            );
             assert_eq!(std::fs::read_to_string(&file).unwrap(), whole);
             assert_eq!(ws.record().sittings.len(), 1);
         }
@@ -754,7 +824,7 @@ mod tests {
         // `file` missing beside a whole `partial`.
         std::fs::rename(&file, &partial).unwrap();
         let device = over_mtp(&root, serial);
-        let done = kindle(&ws, &device, || {}).unwrap();
+        let done = kindle(&ws, &device, None, |_| {}).unwrap();
         assert_eq!((done.imported.sittings, done.put), (1, true));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), whole);
         assert!(!partial.exists());
@@ -763,12 +833,12 @@ mod tests {
             extent: 100,
         };
         crate::notes::write(&ws, serial, &on, "written here").unwrap();
-        assert!(kindle(&ws, &device, || {}).unwrap().put);
+        assert!(kindle(&ws, &device, None, |_| {}).unwrap().put);
         let on_kindle = std::fs::read_to_string(&file).unwrap();
         assert_eq!(Record::from_text(&on_kindle).notes.len(), 1);
         assert!(record::closed(&on_kindle));
         assert!(!partial.exists());
-        assert!(!kindle(&ws, &device, || {}).unwrap().put);
+        assert!(!kindle(&ws, &device, None, |_| {}).unwrap().put);
     }
 
     #[test]
@@ -781,7 +851,7 @@ mod tests {
         let later = "y\tfrom a later build";
         let held = format!("{}{later}\n", std::fs::read_to_string(&file).unwrap());
         std::fs::write(&file, &held).unwrap();
-        let first = kindle(&ws, &plugged(&root, serial), || {}).unwrap();
+        let first = kindle(&ws, &plugged(&root, serial), None, |_| {}).unwrap();
         assert!(!first.put, "nothing is written here yet");
         let on = crate::notes::On::Book {
             key: "B1".into(),
@@ -817,7 +887,11 @@ mod tests {
             "no partial left"
         );
         // `kindle` once more: nothing to put.
-        assert!(!kindle(&ws, &plugged(&root, serial), || {}).unwrap().put);
+        assert!(
+            !kindle(&ws, &plugged(&root, serial), None, |_| {})
+                .unwrap()
+                .put
+        );
     }
 
     #[test]
@@ -827,7 +901,8 @@ mod tests {
         kindle(
             &ws,
             &plugged(&kindle_dir("import-written-volume", &one()), serial),
-            || {},
+            None,
+            |_| {},
         )
         .unwrap();
         let on = crate::notes::On::Book {
@@ -843,7 +918,8 @@ mod tests {
         kindle(
             &ws,
             &plugged(&kindle_dir("import-written-since", &since), serial),
-            || {},
+            None,
+            |_| {},
         )
         .unwrap();
         let held = Record::load(&ws.kindle_dir(serial).join(RECORD));
@@ -858,7 +934,8 @@ mod tests {
         kindle(
             &ws,
             &plugged(&kindle_dir("import-written-carried", &carried), serial),
-            || {},
+            None,
+            |_| {},
         )
         .unwrap();
         let held = Record::load(&ws.kindle_dir(serial).join(RECORD));
@@ -872,7 +949,8 @@ mod tests {
         kindle(
             &ws,
             &plugged(&kindle_dir("import-metadata-volume", &one()), serial),
-            || {},
+            None,
+            |_| {},
         )
         .unwrap();
         let named = metadata::Named {
@@ -891,7 +969,11 @@ mod tests {
             .sittings
             .push(sitting("2026-09-02T09:00:00", 100, 600));
         let root = kindle_dir("import-metadata-since", &since);
-        assert!(kindle(&ws, &plugged(&root, serial), || {}).unwrap().put);
+        assert!(
+            kindle(&ws, &plugged(&root, serial), None, |_| {})
+                .unwrap()
+                .put
+        );
         let title = |dir: &Path| metadata::Set::of(&metadata::read(dir), "B1", 100).title;
         let ours = ws.kindle_dir(serial).join(RECORD);
         assert_eq!(
@@ -908,7 +990,11 @@ mod tests {
         assert_eq!(title(&on_kindle).as_deref(), Some("Retitled"));
         assert_eq!(Record::load(&on_kindle).sittings.len(), 2);
         // `put`: false once the Kindle holds the row.
-        assert!(!kindle(&ws, &plugged(&root, serial), || {}).unwrap().put);
+        assert!(
+            !kindle(&ws, &plugged(&root, serial), None, |_| {})
+                .unwrap()
+                .put
+        );
     }
 
     /// `volume` and `mtp`: a paper book, a sitting and a passage written here, a sync putting their
@@ -924,7 +1010,7 @@ mod tests {
                 "mtp" => over_mtp(&root, serial),
                 _ => plugged(&root, serial),
             };
-            kindle(&ws, &device, || {}).unwrap();
+            kindle(&ws, &device, None, |_| {}).unwrap();
             let new = crate::paper::NewBook {
                 title: "On Paper".into(),
                 author: "Someone".into(),
@@ -947,7 +1033,7 @@ mod tests {
                 words: "A passage.".into(),
             };
             crate::paper::highlight(&ws, serial, &added, &typed).unwrap();
-            assert!(kindle(&ws, &device, || {}).unwrap().put, "{over}");
+            assert!(kindle(&ws, &device, None, |_| {}).unwrap().put, "{over}");
             let app = root.join(APP_DIR);
             let on = Record::load(&app);
             assert_eq!(
@@ -965,7 +1051,7 @@ mod tests {
             pass.keep(&app, &mut None).unwrap();
             let older = std::fs::read_to_string(Record::file(&app)).unwrap();
             assert_eq!(Record::from_text(&older).paper_sittings.len(), 1);
-            kindle(&ws, &device, || {}).unwrap();
+            kindle(&ws, &device, None, |_| {}).unwrap();
             let held = Record::load(&ours);
             assert_eq!(held.sittings.len(), 2, "{over}: the Kindle's pass came in");
             assert_eq!(
@@ -978,7 +1064,7 @@ mod tests {
             crate::paper::delete(&ws, serial, &logged).unwrap();
             // `older`, the Kindle's copy holding the sitting live, comes in again.
             std::fs::write(Record::file(&app), &older).unwrap();
-            assert!(kindle(&ws, &device, || {}).unwrap().put, "{over}");
+            assert!(kindle(&ws, &device, None, |_| {}).unwrap().put, "{over}");
             assert!(Record::load(&ours).paper_sittings[0].deleted, "{over}");
             assert!(Record::load(&app).paper_sittings[0].deleted, "{over}");
         }
@@ -997,7 +1083,7 @@ mod tests {
                 "mtp" => over_mtp(&root, serial),
                 _ => plugged(&root, serial),
             };
-            kindle(&ws, &device, || {}).unwrap();
+            kindle(&ws, &device, None, |_| {}).unwrap();
             let picture = scratch(&format!("import-cover-{over}-picture")).join("front.png");
             image::RgbImage::from_pixel(300, 450, image::Rgb([40, 90, 160]))
                 .save(&picture)
@@ -1009,7 +1095,7 @@ mod tests {
                 cover: Some(picture.to_string_lossy().into_owned()),
             };
             crate::paper::add_book(&ws, serial, &new).unwrap();
-            assert!(kindle(&ws, &device, || {}).unwrap().put, "{over}");
+            assert!(kindle(&ws, &device, None, |_| {}).unwrap().put, "{over}");
             let app = root.join(APP_DIR);
             let on = Record::load(&app);
             let named = Path::new(&on.paper_books[0].cover).to_path_buf();
@@ -1021,7 +1107,7 @@ mod tests {
             assert!(file.exists(), "{over}: the Kindle's sweep spares it");
             assert!(app.join(PICTURES).join("B1.jpg").exists());
             assert!(
-                !kindle(&ws, &device, || {}).unwrap().put,
+                !kindle(&ws, &device, None, |_| {}).unwrap().put,
                 "{over}: nothing more to put"
             );
             // `shown`: the window draws the paper book's cover off its copy here.
@@ -1096,13 +1182,14 @@ mod tests {
         kindle(
             &ws,
             &plugged(&kindle_dir("import-second-a", &one()), "G000K1"),
-            || {},
+            None,
+            |_| {},
         )
         .unwrap();
         let before = files(&ws.dir);
         let other = kindle_dir("import-second-b", &one());
         for device in [plugged(&other, "G000K2"), over_mtp(&other, "G000K2")] {
-            let err = kindle(&ws, &device, || panic!("nothing is put")).unwrap_err();
+            let err = kindle(&ws, &device, None, |_| panic!("nothing is put")).unwrap_err();
             assert!(kept_out(&err, "G000K2"), "{err:#}");
             assert_eq!(files(&ws.dir), before, "nothing kept");
         }
@@ -1120,7 +1207,8 @@ mod tests {
         kindle(
             &ws,
             &plugged(&kindle_dir("import-dropped-own", &one()), "G000K1"),
-            || {},
+            None,
+            |_| {},
         )
         .unwrap();
         let before = files(&ws.dir);
@@ -1136,7 +1224,8 @@ mod tests {
         kindle(
             &ws,
             &plugged(&kindle_dir("import-zip-volume", &one()), "G000K1"),
-            || {},
+            None,
+            |_| {},
         )
         .unwrap();
 
@@ -1152,7 +1241,7 @@ mod tests {
         let kept_by = |name: &str, serial: &str| {
             let elsewhere = Workspace::create(&scratch(name)).unwrap();
             let volume = kindle_dir(&format!("{name}-volume"), &more);
-            kindle(&elsewhere, &plugged(&volume, serial), || {})
+            kindle(&elsewhere, &plugged(&volume, serial), None, |_| {})
                 .unwrap()
                 .imported
                 .kept

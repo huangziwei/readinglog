@@ -6,6 +6,7 @@ artifacts/
 .claude
 /device/extensions/readinglog/bin/readinglog
 /device/extensions/readinglog/bin/dump.sh
+/device/extensions/readinglog/build.sha256
 .github/assets/calendar.png
 /preview.env
 /ref

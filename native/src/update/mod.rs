@@ -547,13 +547,19 @@ fn digest_of(path: &Path) -> Option<String> {
         }
         hasher.update(&buf[..n]);
     }
-    Some(
-        hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
-    )
+    Some(hex(&hasher.finalize()))
+}
+
+/// `digest`: SHA-256 of `bytes`, hex, as `sha256sum` writes it and [`digest_from`] reads it.
+pub fn digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+
+    hex(&Sha256::digest(bytes))
+}
+
+/// `hex`: `bytes` in lowercase hex.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Every file directly under `dir`, executable. Best effort.
@@ -730,6 +736,8 @@ mod tests {
             Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         );
         assert_eq!(digest_of(&dir.join("absent")), None);
+        // `digest` says the same of the bytes themselves.
+        assert_eq!(digest(b"abc"), digest_of(&path).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
 

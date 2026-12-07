@@ -1,12 +1,17 @@
 #!/bin/sh
-# ./build.sh [desktop|all]: with no argument, `native` stages device/ for a copy
-# to /mnt/us; `desktop` builds the desktop app and installs it as $INSTALLED;
-# `all` runs `native`, then `desktop`.
+# ./build.sh [all]: with no argument, `native` stages device/ for a copy to
+# /mnt/us; `all` runs `native`, then `desktop`, which builds the desktop app
+# carrying that staged Kindle build and installs it as $INSTALLED.
 set -eu
 
 TARGET="armv7-unknown-linux-musleabihf"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-OUT="$ROOT/device/extensions/readinglog/bin/readinglog"
+# $TREE is the Kindle build: what `native` stages and the desktop app carries.
+TREE="$ROOT/device/extensions/readinglog"
+# $STAMP names the build: a `sha256` line for each file under $TREE but itself
+# and dotfiles, in path order. A Kindle's copy says which build it runs.
+STAMP="$TREE/build.sha256"
+OUT="$TREE/bin/readinglog"
 # $BUNDLE is the app `cargo tauri build` writes, `productName` in desktop/tauri.conf.json.
 BUNDLE="$ROOT/target/release/bundle/macos/Reading Log.app"
 INSTALLED="/Applications/Reading Log.app"
@@ -16,6 +21,16 @@ VERSION="$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0}
                 f && /^version *=/{gsub(/[" ]/,""); sub(/^version=/,""); print; exit}' \
     "$ROOT/Cargo.toml")"
 [ -n "$VERSION" ] || { echo "error: no version in [workspace.package]" >&2; exit 1; }
+
+# `sha256` is `sha256sum`, or `shasum -a 256` where there is none: both write
+# `<digest>  <path>` and both check such lines with `-c`.
+sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$@"
+    else
+        shasum -a 256 "$@"
+    fi
+}
 
 # `native` cross-compiles readinglog-native for $TARGET and stages
 # device/extensions/readinglog/ and device/documents/ReadingLog.sh.
@@ -48,6 +63,16 @@ native() {
     cp "$ROOT/scripts/dumplogs.sh" "$DUMP"
     chmod +x "$DUMP" 2>/dev/null || true
     echo "==> staged scripts/dumplogs.sh -> device/extensions/readinglog/bin/dump.sh"
+
+    # $STAMP after every file it names. `build.sha256*` keeps it and its `.new`
+    # out of its own lines.
+    (
+        cd "$TREE"
+        find . -type f ! -name '.*' ! -name 'build.sha256*' | sed 's|^\./||' | LC_ALL=C sort |
+            while IFS= read -r path; do sha256 "$path"; done
+    ) > "$STAMP.new"
+    mv "$STAMP.new" "$STAMP"
+    echo "==> stamped $(wc -l < "$STAMP" | tr -d ' ') files -> device/extensions/readinglog/build.sha256"
 
     # $TILE carries $COVER on its `# Icon:` line, embedded by device/make-tile.sh.
     TILE="$ROOT/device/documents/ReadingLog.sh"
@@ -84,15 +109,25 @@ the open, turn it off again:
     sh /mnt/us/extensions/readinglog/bin/trace.sh
 
 or the "Reading Log: trace an open" entry in KUAL.
+
+With the desktop app, built by ./build.sh all, a sync puts this build on the
+Kindle by itself.
 EOF
 }
 
-# `desktop` builds $BUNDLE from desktop/ and puts it at $INSTALLED, any app
-# standing there removed first.
+# `desktop` builds $BUNDLE from desktop/, carrying $TREE as `native` staged it,
+# and puts it at $INSTALLED, any app standing there removed first.
 desktop() {
     if ! cargo tauri --version >/dev/null 2>&1; then
         echo "error: the Tauri CLI is not installed" >&2
         echo "       fix: cargo install tauri-cli --version '^2' --locked" >&2
+        exit 1
+    fi
+
+    # The app carries $TREE whole: every file $STAMP names, as it names it.
+    if ! (cd "$TREE" && sha256 -c build.sha256 >/dev/null); then
+        echo "error: device/extensions/readinglog/ is not the build its build.sha256 names" >&2
+        echo "       fix: ./build.sh all" >&2
         exit 1
     fi
 
@@ -110,10 +145,15 @@ desktop() {
 
 case "${1:-}" in
     "") native ;;
-    desktop) desktop ;;
     all) native; desktop ;;
+    # `desktop` alone would carry whatever device/ held from another build.
+    desktop)
+        echo "error: the desktop app carries the Kindle build staged with it" >&2
+        echo "       fix: ./build.sh all" >&2
+        exit 2
+        ;;
     *)
-        echo "usage: ./build.sh [desktop|all]" >&2
+        echo "usage: ./build.sh [all]" >&2
         exit 2
         ;;
 esac
