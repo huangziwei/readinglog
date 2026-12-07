@@ -32,8 +32,23 @@ sha256() {
     fi
 }
 
+# `stage SRC DEST NOTE` gives DEST the bytes of SRC, and leaves DEST untouched
+# where it holds them already, saying which, with NOTE. The desktop's compile
+# watches $TREE by mtime (tauri-build's `rerun-if-changed` on the folder), so a
+# file rewritten with the bytes it held, or one made in $TREE and moved, would
+# compile the app again with nothing new in it.
+stage() {
+    if cmp -s "$1" "$2"; then
+        echo "==> unchanged ${2#"$ROOT/"}$3"
+    else
+        cp "$1" "$2"
+        echo "==> staged ${2#"$ROOT/"}$3"
+    fi
+}
+
 # `native` cross-compiles readinglog-native for $TARGET and stages
-# device/extensions/readinglog/ and device/documents/ReadingLog.sh.
+# device/extensions/readinglog/ and device/documents/ReadingLog.sh, writing
+# nothing under $TREE that it holds already.
 native() {
     if ! rustup target list --installed | grep -qx "$TARGET"; then
         echo "error: rustup target '$TARGET' is not installed" >&2
@@ -41,38 +56,38 @@ native() {
         exit 1
     fi
 
-    # $CONFIG carries $VERSION in its <version> element.
-    CONFIG="$ROOT/device/extensions/readinglog/config.xml"
-    sed "s|<version>[^<]*</version>|<version>$VERSION</version>|" "$CONFIG" > "$CONFIG.new"
-    mv "$CONFIG.new" "$CONFIG"
-
     echo "==> building readinglog $VERSION for $TARGET"
     cargo build --manifest-path "$ROOT/Cargo.toml" --release --target "$TARGET" \
         -p readinglog-native --bin readinglog-native
 
-    # $OUT drops the `-native` suffix `cargo build` gives the binary.
-    mkdir -p "$(dirname "$OUT")"
-    cp "$ROOT/target/$TARGET/release/readinglog-native" "$OUT"
-    chmod +x "$OUT" 2>/dev/null || true
+    # $WORK holds what `native` makes before `stage` puts it under $TREE.
+    WORK="$ROOT/target/kindle-stage"
+    mkdir -p "$WORK"
 
-    echo "==> staged $(ls -lh "$OUT" | awk '{print $5}') -> device/extensions/readinglog/bin/readinglog"
+    # $OUT drops the `-native` suffix `cargo build` gives the binary.
+    BINARY="$ROOT/target/$TARGET/release/readinglog-native"
+    mkdir -p "$(dirname "$OUT")"
+    stage "$BINARY" "$OUT" " ($(ls -lh "$BINARY" | awk '{print $5}'))"
+    chmod +x "$OUT" 2>/dev/null || true
     file "$OUT" 2>/dev/null || true
 
     # $DUMP is a copy of $ROOT/scripts/dumplogs.sh.
-    DUMP="$ROOT/device/extensions/readinglog/bin/dump.sh"
-    cp "$ROOT/scripts/dumplogs.sh" "$DUMP"
+    DUMP="$TREE/bin/dump.sh"
+    stage "$ROOT/scripts/dumplogs.sh" "$DUMP" ", from scripts/dumplogs.sh"
     chmod +x "$DUMP" 2>/dev/null || true
-    echo "==> staged scripts/dumplogs.sh -> device/extensions/readinglog/bin/dump.sh"
 
-    # $STAMP after every file it names. `build.sha256*` keeps it and its `.new`
-    # out of its own lines.
+    # $CONFIG carries $VERSION in its <version> element.
+    CONFIG="$TREE/config.xml"
+    sed "s|<version>[^<]*</version>|<version>$VERSION</version>|" "$CONFIG" > "$WORK/config.xml"
+    stage "$WORK/config.xml" "$CONFIG" ", at $VERSION"
+
+    # $STAMP after every file it names, and out of its own lines.
     (
         cd "$TREE"
-        find . -type f ! -name '.*' ! -name 'build.sha256*' | sed 's|^\./||' | LC_ALL=C sort |
+        find . -type f ! -name '.*' ! -name build.sha256 | sed 's|^\./||' | LC_ALL=C sort |
             while IFS= read -r path; do sha256 "$path"; done
-    ) > "$STAMP.new"
-    mv "$STAMP.new" "$STAMP"
-    echo "==> stamped $(wc -l < "$STAMP" | tr -d ' ') files -> device/extensions/readinglog/build.sha256"
+    ) > "$WORK/build.sha256"
+    stage "$WORK/build.sha256" "$STAMP" ", $(wc -l < "$WORK/build.sha256" | tr -d ' ') files"
 
     # $TILE carries $COVER on its `# Icon:` line, embedded by device/make-tile.sh.
     TILE="$ROOT/device/documents/ReadingLog.sh"
