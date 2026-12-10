@@ -56,7 +56,7 @@ jobs:
                       target
                   key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
 
-            # `--exclude readinglog-desktop` leaves out the window, its webview absent on this runner.
+            # `--exclude readinglog-desktop` leaves out the window, built on macOS alone.
             - name: Format, lint, test
               run: |
                   cargo fmt --all --check

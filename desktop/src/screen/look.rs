@@ -59,34 +59,6 @@ impl Look {
             n => self.steps[(n - 1).min(3)],
         }
     }
-
-    /// The stylesheet's colour variables, as one `:root` rule.
-    pub fn css(&self) -> String {
-        let pairs = [
-            ("paper", self.paper),
-            ("side", self.side),
-            ("card", self.card),
-            ("ink", self.ink),
-            ("soft", self.soft),
-            ("faint", self.faint),
-            ("rule", self.rule),
-            ("edge", self.edge),
-            ("l0", self.l0),
-            ("accent", self.accent),
-            ("accent-soft", self.accent_soft),
-            ("mark", self.mark),
-        ];
-        let mut out = String::from(":root {\n");
-        for (name, rgb) in pairs {
-            out.push_str(&format!("  --{name}: {};\n", hex(rgb)));
-        }
-        out.push_str("}\n");
-        out
-    }
-}
-
-pub fn hex([r, g, b]: [u8; 3]) -> String {
-    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 /// A colour standing for the cover at `path`: its most colourful quarter,

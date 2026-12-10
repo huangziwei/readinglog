@@ -18,23 +18,6 @@ use crate::workspace::{MARKDOWN, Workspace, keep_written, now};
 
 pub const NOTES_FILE: &str = "notes.toml";
 
-/// `markdown` as HTML: CommonMark with tables, footnotes, strikethrough and task
-/// lists, any HTML it holds set as its own text.
-pub fn html(markdown: &str) -> String {
-    use pulldown_cmark::{Event, Options, Parser, html::push_html};
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_FOOTNOTES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS;
-    let events = Parser::new_ext(markdown, options).map(|event| match event {
-        Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
-        other => other,
-    });
-    let mut out = String::new();
-    push_html(&mut out, events);
-    out
-}
-
 /// `On`: what a note is written on, as the window names it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -424,15 +407,6 @@ mod tests {
         assert_eq!(read.notes.len(), 2);
         assert_eq!(read.notes[0].on.as_ref().map(|p| p.from), Some(100));
         assert_eq!(read.drawn().written.len(), 2);
-    }
-
-    #[test]
-    fn markdown_is_drawn_and_html_in_it_is_its_text() {
-        assert_eq!(
-            html("# Head\n\nWords *here*."),
-            "<h1>Head</h1>\n<p>Words <em>here</em>.</p>\n"
-        );
-        assert!(html("<script>x</script>").contains("&lt;script&gt;"));
     }
 
     #[test]

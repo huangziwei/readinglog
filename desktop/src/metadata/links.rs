@@ -5,7 +5,6 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
-use serde::{Deserialize, Serialize};
 
 use readinglog_native::record::Record;
 
@@ -16,10 +15,9 @@ use crate::workspace::{Workspace, write_file, writing};
 
 /// `Linking`: names of one field, a tag's under its type, as `link_names` and
 /// `unlink_names` take them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Linking {
     pub linked: Linked,
-    #[serde(default)]
     pub r#type: String,
     pub names: Vec<String>,
 }
@@ -134,8 +132,8 @@ fn standing<'a>(held: &'a [Link], asked: &Linking, scope: &Links) -> Vec<&'a Lin
         .collect()
 }
 
-/// `refused`: why `asked` cannot be linked, where it cannot: the language type and
-/// its tags are linked by their own words and codes.
+/// `refused`: why `asked` cannot be linked, where it names the language type or a tag
+/// under it, each linked by its own words or code.
 fn refused(asked: &Linking) -> Option<&'static str> {
     match asked.linked {
         Linked::Type if asked.names.iter().any(|n| names::is_type(n)) => {

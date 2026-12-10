@@ -1,6 +1,5 @@
 /target
 /desktop/target
-/desktop/gen
 artifacts/
 .DS_Store
 .claude

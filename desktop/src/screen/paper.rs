@@ -2,22 +2,29 @@
 //! [`panel`], [`standing`], [`editing`], [`jacket`] and [`deleting`], on a Kindle book's page where
 //! joined to it ([`copying`] offering that), and why a command wrote nothing.
 
-use std::fmt::Write as _;
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Div, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString,
+    Styled, StyledImage, div, img, px, relative,
+};
 
 use readinglog_native::date;
 use readinglog_native::identify::normalise;
 use readinglog_native::lang::counted;
 use readinglog_native::paper::{self, Kindle, PaperBook, PaperSitting, Refusal};
 
+use super::act::{Act, Editing, Key, Sitting};
+use super::look::Look;
+use super::style::{self, SEMIBOLD, c, drop, white};
 use super::words::Words;
-use super::{Ctx, esc};
+use super::{Ctx, labelled, language_of, or_page};
 
-/// `adding`: Books' button adding a paper book and the form it opens, hidden until `app.js` shows
-/// it: its cover, title, authors, pages, and the Kindle whose record it takes where the folder
+/// `adding`: Books' button adding a paper book, and the form it opens while [`Editing::PaperAdd`]
+/// holds: its cover, title, authors, pages, and the Kindle whose record it takes where the folder
 /// holds several; in a folder holding none, the button says `no_kindle` and opens nothing.
-pub(super) fn adding(cx: &Ctx) -> (String, String) {
-    let s = cx.s;
-    let w = Words::of(cx.lang);
+pub(super) fn adding(cx: &Ctx) -> (AnyElement, Option<AnyElement>) {
+    let look = &cx.look;
+    let w = cx.w;
     let held: Vec<(&str, &str)> = cx
         .serials
         .iter()
@@ -25,70 +32,173 @@ pub(super) fn adding(cx: &Ctx) -> (String, String) {
         .filter(|(serial, _)| !serial.is_empty())
         .map(|(serial, label)| (serial.as_str(), label.as_str()))
         .collect();
-    if held.is_empty() {
-        let button = format!(
-            "<button type=\"button\" class=\"chip\" data-act=\"no-kindle\" data-said=\"{}\">{}</button>",
-            esc(w.no_kindle),
-            esc(w.add_paper)
+    let act = match held.is_empty() {
+        true => Act::NoKindle(w.no_kindle.to_string()),
+        false => Act::AddPaper,
+    };
+    let button = cx
+        .ui
+        .on(style::chip(look, false).id("add-paper"), act)
+        .child(w.add_paper)
+        .into_any_element();
+    if held.is_empty() || !matches!(cx.held.editing, Some(Editing::PaperAdd)) {
+        return (button, None);
+    }
+    let cover = cx.held.cover.as_ref();
+    let shown = match cover {
+        Some(cover) => img(cover.shown.clone())
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        None => div().min_w_0().child(w.drop_cover).into_any_element(),
+    };
+    let well = cx
+        .ui
+        .on(
+            div()
+                .id("pick-cover")
+                .w_full()
+                .aspect_ratio(2. / 3.)
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .rounded(px(5.))
+                .text_size(px(12.))
+                .line_height(relative(1.35))
+                .text_center()
+                .map(|this| match cover {
+                    Some(_) => this.shadow(vec![
+                        drop(2., 4., 0., gpui::hsla(0., 0., 0., 0.14)),
+                        drop(8., 20., 0., gpui::hsla(0., 0., 0., 0.14)),
+                    ]),
+                    None => this
+                        .p(px(10.))
+                        .border_2()
+                        .border_dashed()
+                        .border_color(c(look.rule))
+                        .bg(c(look.card))
+                        .text_color(c(look.soft))
+                        .hover(|this| this.border_color(c(look.accent)).text_color(c(look.ink))),
+                }),
+            Act::PickCover,
+        )
+        .child(shown);
+    let well = cx.track(
+        "well",
+        div()
+            .w_full()
+            .child(well)
+            .when(cx.held.lit == Some(false), |this| {
+                this.child(over(look, 5.))
+            }),
+    );
+    let unpick = cover.map(|_| {
+        cx.ui
+            .on(
+                style::chip(look, false).id("unpick-cover"),
+                Act::UnpickCover,
+            )
+            .child(w.remove_cover)
+    });
+    let jacket = div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(8.))
+        .child(well)
+        .children(unpick);
+    let field = |label: &str, name: &'static str, title: bool| {
+        let boxed = cx.boxed(Key::Paper(name), String::new, |_| {});
+        let boxed = match title {
+            true => style::serif(boxed, &cx.tag)
+                .text_size(px(22.))
+                .font_weight(SEMIBOLD),
+            false => boxed,
+        };
+        labelled(look, label.to_string(), boxed)
+    };
+    let width = (cx.width + 40.0).min(640.0);
+    let named_width = width - 40.0 - 120.0 - 22.0;
+    let kindle = (held.len() > 1).then(|| {
+        let chosen = cx.held.kindle.as_deref().unwrap_or(held[0].0);
+        let chips = held.iter().enumerate().map(|(nth, (serial, label))| {
+            cx.ui
+                .on(
+                    style::chip(look, *serial == chosen).id(("paper-kindle", nth)),
+                    Act::PaperKindle(serial.to_string()),
+                )
+                .child(label.to_string())
+        });
+        labelled(look, w.kindle_field, style::chips().children(chips))
+    });
+    let fields = div()
+        .grid()
+        .grid_cols(cx.columns(named_width, 180.0, 12.0))
+        .gap_x(px(12.))
+        .child(field(w.pages_field, "pages", false))
+        .children(kindle);
+    let named = div()
+        .flex_1()
+        .min_w_0()
+        .child(field(w.title_field, "title", true))
+        .child(field(w.authors_field, "author", false))
+        .child(fields);
+    let acts = div()
+        .flex()
+        .justify_end()
+        .gap(px(6.))
+        .child(
+            cx.ui
+                .on(style::act(look).id("cancel-paper"), Act::Cancel)
+                .child(cx.s.cancel),
+        )
+        .child(
+            cx.ui
+                .on(style::button(look).id("save-paper"), Act::SavePaper)
+                .child(w.add),
         );
-        return (button, String::new());
-    }
-    let button = format!(
-        "<button type=\"button\" class=\"chip\" data-act=\"add-paper\">{}</button>",
-        esc(w.add_paper)
-    );
-    // `well`: the cover, a picture chosen in its dialog or dropped on it, beside the fields;
-    // `app.js` puts the picture's path in `cover` and shows it as the book will.
-    let mut form = format!(
-        "<div class=\"card paperadd\" data-paper-add hidden><h3>{}</h3><div class=\"entry\">\
-         <div class=\"jacket\"><button type=\"button\" class=\"well\" data-act=\"pick-cover\" data-cover-drop>\
-         <span>{}</span><img alt=\"\" hidden></button>\
-         <button type=\"button\" class=\"chip\" data-act=\"unpick-cover\" hidden>{}</button>\
-         <input type=\"hidden\" name=\"cover\" value=\"\"></div><div class=\"named\">\
-         <label class=\"field\"><span>{}</span><input class=\"box title\" name=\"title\"></label>\
-         <label class=\"field\"><span>{}</span><input class=\"box\" name=\"author\"></label>\
-         <div class=\"fields\"><label class=\"field\"><span>{}</span>\
-         <input class=\"box\" type=\"number\" min=\"1\" step=\"1\" name=\"pages\"></label>",
-        esc(w.paper_heading),
-        esc(w.drop_cover),
-        esc(w.remove_cover),
-        esc(w.title_field),
-        esc(w.authors_field),
-        esc(w.pages_field)
-    );
-    match held.as_slice() {
-        [(serial, _)] => {
-            let _ = write!(
-                form,
-                "<input type=\"hidden\" name=\"kindle\" value=\"{}\">",
-                esc(serial)
-            );
-        }
-        many => {
-            let _ = write!(
-                form,
-                "<label class=\"field\"><span>{}</span><select class=\"box\" name=\"kindle\">",
-                esc(w.kindle_field)
-            );
-            for (serial, label) in many {
-                let _ = write!(
-                    form,
-                    "<option value=\"{}\">{}</option>",
-                    esc(serial),
-                    esc(label)
-                );
-            }
-            form.push_str("</select></label>");
-        }
-    }
-    let _ = write!(
-        form,
-        "</div></div></div><p class=\"acts\"><button type=\"button\" data-act=\"cancel-paper\">{}</button>\
-         <button type=\"button\" class=\"save\" data-act=\"save-paper\">{}</button></p></div>",
-        esc(s.cancel),
-        esc(w.add)
-    );
-    (button, form)
+    let form = style::card(look)
+        .mt(px(16.))
+        .max_w(px(640.))
+        .child(heading(look, w.paper_heading))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(22.))
+                .mb(px(4.))
+                .child(div().flex_none().w(px(120.)).child(jacket))
+                .child(named),
+        )
+        .child(acts)
+        .into_any_element();
+    (button, Some(form))
+}
+
+/// `heading`: a card's name in small soft capitals.
+fn heading(look: &Look, name: &str) -> Div {
+    div()
+        .mb(px(14.))
+        .text_size(px(12.))
+        .font_weight(SEMIBOLD)
+        .text_color(c(look.soft))
+        .child(style::upper(name))
+}
+
+/// `over`: the dashed ring round the cover a picture dragged over the window lands on,
+/// 4 px out from its box, its corners `round`.
+fn over(look: &Look, round: f32) -> Div {
+    div()
+        .absolute()
+        .top(px(-7.))
+        .left(px(-7.))
+        .right(px(-7.))
+        .bottom(px(-7.))
+        .rounded(px(round + 7.))
+        .border(px(3.))
+        .border_dashed()
+        .border_color(c(look.accent))
 }
 
 /// `minute`: the `HH:MM` of `stamp`, a `YYYY-MM-DDTHH:MM:SS` instant.
@@ -96,47 +206,41 @@ fn minute(stamp: &str) -> &str {
     stamp.get(11..16).unwrap_or_default()
 }
 
-/// `CLOCK`: a field taking a time as `HH:MM` on a 24-hour clock, `[data-clock]` in `app.js`.
-const CLOCK: &str = "class=\"box\" type=\"text\" inputmode=\"numeric\" maxlength=\"5\" placeholder=\"--:--\" data-clock";
+/// `FIELDS`: a sitting's five fields, by the name each takes.
+const FIELDS: [&str; 5] = ["day", "from", "to", "from_page", "to_page"];
 
-/// `fields`: a sitting's five fields, each holding what `read` states, `day` its day where it
-/// states none, the two times [`CLOCK`] fields, and `max` the book's pages; the form `app.js` reads
-/// `log_sitting`'s and `edit_sitting`'s `read` off.
-fn fields(w: &Words, read: Option<&PaperSitting>, day: &str, from_page: i64, max: i64) -> String {
-    let (day, from, to, opened, closed) = match read {
-        Some(r) => (
-            date::day_of(&r.from).to_string(),
-            minute(&r.from).to_string(),
-            minute(&r.to).to_string(),
-            r.from_page.to_string(),
-            r.to_page.to_string(),
-        ),
-        None => (
-            day.to_string(),
-            String::new(),
-            String::new(),
-            from_page.to_string(),
-            String::new(),
-        ),
-    };
-    format!(
-        "<div class=\"fields\">\
-         <label class=\"field\"><span>{}</span><input class=\"box\" type=\"date\" name=\"day\" value=\"{}\"></label>\
-         <label class=\"field\"><span>{}</span><input {CLOCK} name=\"from\" value=\"{}\"></label>\
-         <label class=\"field\"><span>{}</span><input {CLOCK} name=\"to\" value=\"{}\"></label>\
-         <label class=\"field\"><span>{}</span><input class=\"box\" type=\"number\" min=\"0\" max=\"{max}\" step=\"1\" name=\"from_page\" value=\"{}\"></label>\
-         <label class=\"field\"><span>{}</span><input class=\"box\" type=\"number\" min=\"0\" max=\"{max}\" step=\"1\" name=\"to_page\" value=\"{}\"></label></div>",
-        esc(w.day_field),
-        esc(&day),
-        esc(w.from_field),
-        esc(&from),
-        esc(w.to_field),
-        esc(&to),
-        esc(w.from_page_field),
-        esc(&opened),
-        esc(w.to_page_field),
-        esc(&closed)
-    )
+/// `fields`: a sitting's five fields `room` wide, each the field `key` names holding `values` once
+/// made: its day, stepped by its arrows, the two times on a 24-hour clock, stepped too, and its
+/// pages; laid as many to a row as fit 110 px wide.
+fn fields(cx: &Ctx, key: fn(&'static str) -> Key, values: [String; 5], room: f32) -> Div {
+    let look = &cx.look;
+    let w = cx.w;
+    let labels = [
+        w.day_field,
+        w.from_field,
+        w.to_field,
+        w.from_page_field,
+        w.to_page_field,
+    ];
+    let columns = cx.columns(room, 110.0, 12.0).min(5);
+    let boxes = values.into_iter().enumerate().map(|(n, value)| {
+        let boxed = cx.boxed(
+            key(FIELDS[n]),
+            || value,
+            |field| {
+                field.set_steps(n < 3);
+                if n == 1 || n == 2 {
+                    field.set_placeholder("--:--");
+                }
+            },
+        );
+        labelled(look, labels[n], boxed)
+    });
+    div()
+        .grid()
+        .grid_cols(columns)
+        .gap_x(px(12.))
+        .children(boxes)
 }
 
 /// `LATEST`: the sittings a paper book's panel shows until Show all opens the rest.
@@ -148,49 +252,78 @@ fn joined(cx: &Ctx, at: usize) -> bool {
 }
 
 /// `panel`: the paper book at `at`'s sittings, counted on the heading (Sittings on Paper on a
-/// Kindle book it is joined to): the form logging one from the bookmark, over the [`ledger`];
-/// empty for a Kindle book read on the Kindle alone.
-pub(super) fn panel(cx: &Ctx, at: usize) -> String {
-    let Some((rows, book)) = cx.paper_of(at) else {
-        return String::new();
-    };
+/// Kindle book it is joined to): the fields logging one from the bookmark over the [`ledger`],
+/// `width` inside its card; `None` for a Kindle book read on the Kindle alone.
+pub(super) fn panel(cx: &Ctx, at: usize, width: f32) -> Option<AnyElement> {
+    let (rows, book) = cx.paper_of(at)?;
+    let look = &cx.look;
     let s = cx.s;
-    let w = Words::of(cx.lang);
+    let w = cx.w;
     let (name, kindle) = match joined(cx, at) {
         true => (w.paper_sittings, rows.kindle_of(book)),
         false => (s.sittings, None),
     };
     let today = date::stamp(cx.today, 0);
-    let today = date::day_of(&today);
+    let today = date::day_of(&today).to_string();
     let read: Vec<&PaperSitting> = rows.paper_sittings_of(&book.added);
     let finished = rows
         .paper_standing(&book.added)
         .is_some_and(|held| held.finished());
-    let mut out = format!(
-        "<div class=\"paper\" data-kindle=\"{}\" data-added=\"{}\"><section>{}\
-         <div class=\"card ledger\" data-chart=\"sittings {}\"><div class=\"entry\" data-log>{}\
-         <button type=\"button\" class=\"save\" data-act=\"log-sitting\">{}</button></div>",
-        esc(cx.serial(at)),
-        esc(&book.added),
-        super::book::heading(name, read.len(), ""),
-        esc(&book.added),
-        fields(w, None, today, rows.bookmark(&book.added), book.pages),
-        esc(w.log_do)
-    );
+    let serial = cx.serial(at).to_string();
+    let save = 36.0 + super::plot::wide(w.log_do, 13.0);
+    let entry = div()
+        .flex()
+        .items_end()
+        .gap(px(12.))
+        .child(div().flex_1().min_w_0().child(fields(
+            cx,
+            Key::Log,
+            [
+                today,
+                String::new(),
+                String::new(),
+                rows.bookmark(&book.added).to_string(),
+                String::new(),
+            ],
+            width - save - 12.0,
+        )))
+        .child(
+            cx.ui
+                .on(
+                    div()
+                        .id("log-sitting")
+                        .flex_none()
+                        .h(px(36.))
+                        .mb(px(12.))
+                        .px(px(18.))
+                        .rounded(px(8.))
+                        .bg(c(look.accent))
+                        .text_color(white())
+                        .text_size(px(13.))
+                        .font_weight(SEMIBOLD)
+                        .flex()
+                        .items_center(),
+                    Act::LogSitting {
+                        kindle: serial.clone(),
+                        added: book.added.clone(),
+                    },
+                )
+                .child(w.log_do),
+        );
     let ended = closing(book, &read, finished, kindle.as_ref());
-    out.push_str(&ledger(cx, &read, &ended));
-    let _ = write!(
-        out,
-        "</div></section><template id=\"sitting-form\"><div class=\"editor\" data-sitting>{}<p class=\"acts\">\
-         <button type=\"button\" data-act=\"delete-sitting\">{}</button>\
-         <button type=\"button\" data-act=\"cancel-sitting\">{}</button>\
-         <button type=\"button\" class=\"save\" data-act=\"save-sitting\">{}</button></p></div></template></div>",
-        fields(w, None, today, 0, book.pages),
-        esc(w.delete),
-        esc(s.cancel),
-        esc(w.save)
-    );
-    out
+    let ledger = style::card(look)
+        .pt(px(16.))
+        .px(px(20.))
+        .pb(px(6.))
+        .child(entry)
+        .children(ledger(cx, &serial, book, &read, &ended, width));
+    Some(
+        style::section()
+            .mt(px(26.))
+            .child(super::book::heading(cx, name, read.len(), Vec::new()))
+            .child(ledger)
+            .into_any_element(),
+    )
 }
 
 /// `closing`: the sittings of `read` closing each reading of `book` read through, by the moment
@@ -227,15 +360,25 @@ fn closing<'a>(
     out
 }
 
-/// `ledger`: `read`, oldest first, laid out newest first under a line a month stating its sittings,
-/// pages and time, each of `ended` saying Finished; a row past the newest [`LATEST`], and a month
-/// holding only those, `past` and hidden, Show all opening them as a ranked chart's.
-fn ledger(cx: &Ctx, read: &[&PaperSitting], ended: &[&str]) -> String {
+/// `ledger`: `read`, oldest first, laid out newest first under a line a month stating its
+/// sittings, pages and time, each of `ended` saying Finished; a row past the newest [`LATEST`],
+/// and a month holding only those, held back until Show all opens them as a ranked chart's.
+fn ledger(
+    cx: &Ctx,
+    serial: &str,
+    book: &PaperBook,
+    read: &[&PaperSitting],
+    ended: &[&str],
+    width: f32,
+) -> Vec<AnyElement> {
+    let look = &cx.look;
     let s = cx.s;
-    let w = Words::of(cx.lang);
+    let w = cx.w;
+    let chart = format!("sittings {}", book.added);
+    let whole = cx.held.whole.contains(&chart);
     let newest: Vec<&PaperSitting> = read.iter().rev().copied().collect();
     let month_of = |sitting: &PaperSitting| sitting.from.get(..7).unwrap_or_default().to_string();
-    let mut out = String::new();
+    let mut out: Vec<AnyElement> = Vec::new();
     let mut laid = 0;
     let mut said_day = None;
     for month in newest.chunk_by(|a, b| month_of(a) == month_of(b)) {
@@ -254,132 +397,227 @@ fn ledger(cx: &Ctx, read: &[&PaperSitting], ended: &[&str]) -> String {
             date::duration(secs, s),
         ]
         .join(" · ");
-        let (class, hidden) = hiding(laid >= LATEST);
-        let _ = write!(
-            out,
-            "<div class=\"month{class}\"{hidden}><b>{}</b><span class=\"said\">{}</span></div>",
-            esc(&date::month_name(year, number, s)),
-            esc(&said)
-        );
-        for sitting in month {
+        if laid < LATEST || whole {
+            out.push(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.))
+                    .pt(px(14.))
+                    .pb(px(6.))
+                    .border_t_1()
+                    .border_color(c(look.rule))
+                    .text_size(px(11.))
+                    .text_color(c(look.soft))
+                    .child(
+                        div()
+                            .font_weight(SEMIBOLD)
+                            .mt(style::sink(11., 12.))
+                            .child(style::upper(&date::month_name(year, number, s))),
+                    )
+                    .child(
+                        div()
+                            .ml_auto()
+                            .text_size(px(12.))
+                            .text_color(c(look.faint))
+                            .child(said),
+                    )
+                    .into_any_element(),
+            );
+        }
+        for (nth, sitting) in month.iter().enumerate() {
             let day = date::parse_day(date::day_of(&sitting.from));
             let stated = (said_day != day).then_some(day).flatten();
             said_day = day;
             let closes = ended.contains(&sitting.logged.as_str());
-            out.push_str(&logged(cx, sitting, stated, laid >= LATEST, closes));
+            if laid < LATEST || whole {
+                out.push(logged(cx, serial, sitting, stated, closes, nth == 0, width));
+            }
             laid += 1;
         }
     }
     if read.len() > LATEST {
-        let all = w.show_all.replace("{d}", &read.len().to_string());
-        let _ = write!(
-            out,
-            "<button type=\"button\" class=\"whole\" data-act=\"whole\" data-all=\"{}\" data-top=\"{}\">{}</button>",
-            esc(&all),
-            esc(&w.show_latest.replace("{d}", &LATEST.to_string())),
-            esc(&all)
+        let said = match whole {
+            true => w.show_latest.replace("{d}", &LATEST.to_string()),
+            false => w.show_all.replace("{d}", &read.len().to_string()),
+        };
+        out.push(
+            super::metadata::whole_button(cx, &chart)
+                .w_full()
+                .mt_0()
+                .pt(px(10.))
+                .pb(px(8.))
+                .border_t_1()
+                .border_color(c(look.rule))
+                .child(said)
+                .into_any_element(),
         );
     }
     out
 }
 
-/// `hiding`: the class and the attribute of a row of the ledger, hidden until Show all where it
-/// stands `past` the newest [`LATEST`].
-fn hiding(past: bool) -> (&'static str, &'static str) {
-    match past {
-        true => (" past", " hidden"),
-        false => ("", ""),
-    }
-}
-
-/// `editing`: the paper book at `at`'s part of its editor, saved with the rest: its pages and the
-/// cover the hero shows while open (`jacket`; `uncovered` the hero with none, `data-covered` where
-/// it has one), the pages alone on a joined Kindle book; empty for a Kindle book read alone.
-pub(super) fn editing(cx: &Ctx, at: usize) -> String {
-    let Some((_, book)) = cx.paper_of(at) else {
-        return String::new();
-    };
-    let w = Words::of(cx.lang);
-    let uncovered = || format!("<template id=\"uncovered\">{}</template>", cx.made(at));
-    let (covered, uncovered) = match (joined(cx, at), book.cover.is_empty()) {
-        (true, _) => ("", String::new()),
-        (false, true) => ("", uncovered()),
-        (false, false) => (" data-covered", uncovered()),
-    };
-    format!(
-        "<div class=\"paperedit\" data-paper-edit data-kindle=\"{}\" data-added=\"{}\"{covered}>\
-         <label class=\"field\"><span>{}</span><input class=\"box\" type=\"number\" min=\"1\" step=\"1\" \
-         name=\"pages\" value=\"{}\" data-was=\"{}\"></label>{uncovered}</div>",
-        esc(cx.serial(at)),
-        esc(&book.added),
-        esc(w.pages_field),
-        book.pages,
-        book.pages
+/// `editing`: the paper book at `at`'s part of its editor, saved with the rest: its pages, the
+/// cover standing on the hero ([`jacket`]); `None` for a Kindle book read on the Kindle alone.
+pub(super) fn editing(cx: &Ctx, at: usize) -> Option<AnyElement> {
+    let (_, book) = cx.paper_of(at)?;
+    let pages = book.pages.to_string();
+    Some(
+        div()
+            .w(px(140.))
+            .child(labelled(
+                &cx.look,
+                cx.w.pages_field,
+                cx.boxed(Key::Meta("pages"), || pages, |_| {}),
+            ))
+            .into_any_element(),
     )
 }
 
 /// `jacket`: the paper book at `at`'s cover on its page, which takes a picture dropped on it into
-/// its editor, with Remove the Cover under it while the editor is open and a cover shows; `None`
-/// for a Kindle book, whose cover is its own, a paper book joined to it or not.
-pub(super) fn jacket(cx: &Ctx, at: usize) -> Option<String> {
+/// its editor: the picture the editor stages in its place, or none where it takes the cover off;
+/// Remove the Cover under it while the editor stands open and a cover shows. `None` for a Kindle
+/// book, whose cover is its own, a paper book joined to it or not.
+pub(super) fn jacket(cx: &Ctx, at: usize) -> Option<AnyElement> {
     let (_, book) = cx.paper_of(at).filter(|_| !joined(cx, at))?;
-    let remove = match book.cover.is_empty() {
-        true => " hidden",
-        false => "",
+    let look = &cx.look;
+    let editing = matches!(cx.held.editing, Some(Editing::Meta));
+    let staged = cx.held.staged.as_ref();
+    let shown = match (staged, cx.held.off) {
+        (Some(staged), _) => img(staged.shown.clone())
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        (None, true) => cx.made(at, true),
+        (None, false) => cx.cover(at, true),
     };
-    Some(format!(
-        "<div class=\"jacket\"><div class=\"cover\" data-cover-drop>{}</div>\
-         <button type=\"button\" class=\"chip\" data-act=\"remove-paper-cover\"{remove}>{}</button></div>",
-        cx.cover(at),
-        esc(Words::of(cx.lang).remove_cover)
-    ))
+    let cover = super::book::cover_box(look)
+        .w(px(168.))
+        .rounded(px(5.))
+        .shadow(vec![
+            drop(2., 4., 0., gpui::hsla(0., 0., 0., 0.14)),
+            drop(12., 28., 0., gpui::hsla(0., 0., 0., 0.16)),
+        ])
+        .child(shown);
+    let cover = cx.track(
+        "cover",
+        div()
+            .child(cover)
+            .when(cx.held.lit == Some(true), |this| this.child(over(look, 5.))),
+    );
+    let covered = staged.is_some() || (!book.cover.is_empty() && !cx.held.off);
+    let remove = (editing && covered).then(|| {
+        cx.ui
+            .on(
+                style::chip(look, false).id("remove-paper-cover"),
+                Act::RemovePaperCover,
+            )
+            .child(cx.w.remove_cover)
+    });
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(10.))
+            .child(cover)
+            .children(remove)
+            .into_any_element(),
+    )
 }
 
 /// `standing`: the paper book at `at`'s meter, `meter` beside the acts `paper::Standing` offers:
 /// Mark Finished, Mark Unfinished where the mark alone finished it, Restart once finished, none
 /// where the Kindle finished a shared reading; [`copying`]'s for a Kindle book read alone.
-pub(super) fn standing(cx: &Ctx, at: usize, meter: &str) -> Option<String> {
+pub(super) fn standing(cx: &Ctx, at: usize, meter: Div) -> AnyElement {
     let Some((rows, book)) = cx.paper_of(at) else {
         return copying(cx, at, meter);
     };
+    let look = &cx.look;
     let s = cx.s;
     let held = rows.paper_standing(&book.added).unwrap_or_default();
-    let act = |act: &str, finished: &str, label: &str| {
-        format!(
-            "<button type=\"button\" class=\"chip\" data-act=\"{act}\"{finished}>{}</button>",
-            esc(label)
-        )
+    let serial = cx.serial(at).to_string();
+    let chip = |id: &'static str, act: Act, label: &str| {
+        cx.ui
+            .on(style::chip(look, false).id(id), act)
+            .child(label.to_string())
     };
-    let mut acts = String::new();
+    let mut marks = div().flex().gap(px(6.));
     if held.can_mark() {
-        acts.push_str(&act("mark-paper", " data-finished", s.mark_finished));
+        marks = marks.child(chip(
+            "mark-paper",
+            Act::MarkPaper {
+                kindle: serial.clone(),
+                added: book.added.clone(),
+                finished: true,
+            },
+            s.mark_finished,
+        ));
     }
     if held.can_unmark() {
-        acts.push_str(&act("mark-paper", "", s.mark_unfinished));
+        marks = marks.child(chip(
+            "unmark-paper",
+            Act::MarkPaper {
+                kindle: serial.clone(),
+                added: book.added.clone(),
+                finished: false,
+            },
+            s.mark_unfinished,
+        ));
     }
     if held.can_restart() {
-        acts.push_str(&act("restart-paper", "", s.restart));
+        marks = marks.child(chip(
+            "restart-paper",
+            Act::RestartPaper {
+                kindle: serial.clone(),
+                added: book.added.clone(),
+            },
+            s.restart,
+        ));
     }
-    Some(format!(
-        "<div class=\"standing\" data-kindle=\"{}\" data-added=\"{}\">{meter}<span class=\"marks\">{acts}</span></div>",
-        esc(cx.serial(at)),
-        esc(&book.added)
-    ))
+    stood(meter, marks).into_any_element()
 }
 
-/// `copying`: the Kindle book at `at`'s meter, `meter` beside Read on Paper…, and its card: the
-/// pages of a paper book to add as its copy, or the paper books standing alone in its Kindle's
-/// record to join, any titled as the book first; `None` where no paper book can join it.
-fn copying(cx: &Ctx, at: usize, meter: &str) -> Option<String> {
+/// `stood`: `meter` and `marks` side by side, wrapping once the meter would stand
+/// narrower than 320 px.
+fn stood(meter: Div, marks: Div) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(14.))
+        .gap_y(px(8.))
+        .child(meter.flex_grow(1.).flex_shrink_1().flex_basis(px(320.)))
+        .child(marks)
+}
+
+/// `copying`: the Kindle book at `at`'s meter, `meter` beside Read on Paper…, and while
+/// [`Editing::PaperCopy`] holds, its card: the pages of a paper book to add as its copy, or the
+/// paper books standing alone in its Kindle's record to join, any titled as the book first;
+/// `meter` alone where no paper book can join it.
+fn copying(cx: &Ctx, at: usize, meter: Div) -> AnyElement {
     let book = &cx.stats.books[at];
     let serial = cx.serial(at);
     let key = crate::kindles::key_origin(&book.cde_key).1;
-    let rows = cx.rows_of(at)?;
-    if book.is_paper() || serial.is_empty() || !rows.can_copy(key) {
-        return None;
+    let Some(rows) = cx
+        .rows_of(at)
+        .filter(|rows| !book.is_paper() && !serial.is_empty() && rows.can_copy(key))
+    else {
+        return meter.into_any_element();
+    };
+    let look = &cx.look;
+    let w = cx.w;
+    let marks = div().flex().gap(px(6.)).child(
+        cx.ui
+            .on(
+                style::chip(look, false).id("read-on-paper"),
+                Act::ReadOnPaper,
+            )
+            .child(w.read_on_paper),
+    );
+    let standing = stood(meter, marks);
+    if !matches!(cx.held.editing, Some(Editing::PaperCopy)) {
+        return standing.into_any_element();
     }
-    let s = cx.s;
-    let w = Words::of(cx.lang);
     let title = normalise(&book.title);
     let mut alone: Vec<&PaperBook> = rows
         .paper_books
@@ -387,96 +625,235 @@ fn copying(cx: &Ctx, at: usize, meter: &str) -> Option<String> {
         .filter(|b| !b.deleted && b.copy_of.is_empty())
         .collect();
     alone.sort_by_key(|b| normalise(&b.title) != title);
-    let mut out = format!(
-        "<div class=\"standing\" data-kindle=\"{}\" data-key=\"{}\">{meter}<span class=\"marks\">\
-         <button type=\"button\" class=\"chip\" data-act=\"read-on-paper\">{}</button></span></div>\
-         <div class=\"card papercopy\" data-paper-copy data-kindle=\"{}\" data-key=\"{}\" hidden>\
-         <h3>{}</h3><p class=\"lede\">{}</p><div class=\"fields\"><label class=\"field\"><span>{}</span>\
-         <input class=\"box\" type=\"number\" min=\"1\" step=\"1\" name=\"pages\"></label></div>\
-         <p class=\"acts\"><button type=\"button\" data-act=\"cancel-copy\">{}</button>\
-         <button type=\"button\" class=\"save\" data-act=\"save-copy\">{}</button></p>",
-        esc(serial),
-        esc(key),
-        esc(w.read_on_paper),
-        esc(serial),
-        esc(key),
-        esc(w.copy_heading),
-        esc(w.copy_lede),
-        esc(w.pages_field),
-        esc(s.cancel),
-        esc(w.add)
-    );
-    if !alone.is_empty() {
-        let _ = write!(
-            out,
-            "<div class=\"joins\"><p class=\"lede\">{}</p><p class=\"chips\">",
-            esc(w.join_lede)
-        );
-        for paper in alone {
-            let _ = write!(
-                out,
-                "<button type=\"button\" class=\"chip\" data-act=\"join-paper\" data-join=\"{}\"{}>{}</button>",
-                esc(&paper.added),
-                super::lang(&paper.language, &paper.title),
-                esc(&paper.title)
-            );
-        }
-        out.push_str("</p></div>");
-    }
-    out.push_str("</div>");
-    Some(out)
+    let joins = (!alone.is_empty()).then(|| {
+        let chips = alone.iter().enumerate().map(|(nth, paper)| {
+            let tag = language_of(&paper.language, &paper.title);
+            cx.ui
+                .on(
+                    style::tagged(style::chip(look, false), or_page(&tag, ""))
+                        .id(SharedString::from(format!("join-{nth}"))),
+                    Act::JoinPaper {
+                        kindle: serial.to_string(),
+                        added: paper.added.clone(),
+                        key: key.to_string(),
+                    },
+                )
+                .child(paper.title.clone())
+        });
+        div()
+            .mt(px(14.))
+            .pt(px(14.))
+            .border_t_1()
+            .border_color(c(look.rule))
+            .child(style::lede(look).mb(px(10.)).child(w.join_lede))
+            .child(style::chips().children(chips))
+    });
+    let card = style::card(look)
+        .mt(px(16.))
+        .max_w(px(520.))
+        .child(heading(look, w.copy_heading))
+        .child(style::lede(look).mb(px(12.)).child(w.copy_lede))
+        .child(div().max_w(px(180.)).child(labelled(
+            look,
+            w.pages_field,
+            cx.boxed(Key::Copy, String::new, |_| {}),
+        )))
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(6.))
+                .child(
+                    cx.ui
+                        .on(style::act(look).id("cancel-copy"), Act::Cancel)
+                        .child(cx.s.cancel),
+                )
+                .child(
+                    cx.ui
+                        .on(
+                            style::button(look).id("save-copy"),
+                            Act::SaveCopy {
+                                kindle: serial.to_string(),
+                                key: key.to_string(),
+                            },
+                        )
+                        .child(w.add),
+                ),
+        )
+        .children(joins);
+    div().child(standing).child(card).into_any_element()
 }
 
 /// `deleting`: Delete This Book…, the paper book at `at`'s, first of its editor's buttons, and
-/// Separate the Paper Book… on a Kindle book a paper book is joined to; empty for a Kindle book
+/// Separate the Paper Book… on a Kindle book a paper book is joined to; `None` for a Kindle book
 /// read on the Kindle alone.
-pub(super) fn deleting(cx: &Ctx, at: usize) -> String {
-    let w = Words::of(cx.lang);
-    let (act, said) = match cx.paper_of(at) {
-        Some(_) if joined(cx, at) => ("separate-paper", w.separate_paper),
-        Some(_) => ("delete-paper", w.delete_paper),
-        None => return String::new(),
+pub(super) fn deleting(cx: &Ctx, at: usize) -> Option<AnyElement> {
+    let (_, book) = cx.paper_of(at)?;
+    let w = cx.w;
+    let kindle = cx.serial(at).to_string();
+    let added = book.added.clone();
+    let (id, act, said) = match joined(cx, at) {
+        true => (
+            "separate-paper",
+            Act::SeparatePaper { kindle, added },
+            w.separate_paper,
+        ),
+        false => (
+            "delete-paper",
+            Act::DeletePaper { kindle, added },
+            w.delete_paper,
+        ),
     };
-    format!(
-        "<button type=\"button\" data-act=\"{act}\">{}</button>",
-        esc(said)
+    Some(
+        cx.ui
+            .on(style::act(&cx.look).id(id).mr_auto(), act)
+            .child(said)
+            .into_any_element(),
     )
 }
 
-/// `logged`: one sitting as its [`ledger`] row: `day` on that day's newest, its minutes, its pages
-/// after Finished where it `closes` a reading read through, how long it ran and Edit, its fields in
-/// its data for `app.js`'s editor; hidden until Show all where `past`.
-fn logged(cx: &Ctx, sitting: &PaperSitting, day: Option<i64>, past: bool, closes: bool) -> String {
+/// `logged`: one sitting as its [`ledger`] row on the Kindle `serial`: `day` on that day's newest,
+/// its minutes, its pages after Finished where it `closes` a reading read through, how long it ran
+/// and Edit; while [`Editing::Sitting`] holds it, its editor in the row's place, `width` wide.
+/// `first` of its month, no rule over it.
+fn logged(
+    cx: &Ctx,
+    serial: &str,
+    sitting: &PaperSitting,
+    day: Option<i64>,
+    closes: bool,
+    first: bool,
+    width: f32,
+) -> AnyElement {
+    let look = &cx.look;
     let s = cx.s;
-    let w = Words::of(cx.lang);
+    let w = cx.w;
+    let row = div()
+        .when(!first, |this| this.border_t_1().border_color(c(look.rule)))
+        .text_size(px(13.));
+    let open =
+        matches!(&cx.held.editing, Some(Editing::Sitting(open)) if open.logged == sitting.logged);
+    if open {
+        let editor = div()
+            .child(fields(
+                cx,
+                Key::Sitting,
+                [
+                    date::day_of(&sitting.from).to_string(),
+                    minute(&sitting.from).to_string(),
+                    minute(&sitting.to).to_string(),
+                    sitting.from_page.to_string(),
+                    sitting.to_page.to_string(),
+                ],
+                width,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(6.))
+                    .child(
+                        cx.ui
+                            .on(
+                                style::act(look).id("delete-sitting").mr_auto(),
+                                Act::DeleteSitting {
+                                    kindle: serial.to_string(),
+                                    logged: sitting.logged.clone(),
+                                },
+                            )
+                            .child(w.delete),
+                    )
+                    .child(
+                        cx.ui
+                            .on(style::act(look).id("cancel-sitting"), Act::Cancel)
+                            .child(s.cancel),
+                    )
+                    .child(
+                        cx.ui
+                            .on(style::button(look).id("save-sitting"), Act::SaveSitting)
+                            .child(w.save),
+                    ),
+            );
+        return row.pt(px(12.)).pb(px(8.)).child(editor).into_any_element();
+    }
     let secs = sitting.span().map_or(0, |(from, to)| to - from);
     let pages = w
         .pages_span
         .replace("{a}", &sitting.from_page.to_string())
         .replace("{b}", &sitting.to_page.to_string());
-    let ended = match closes {
-        true => format!("<b class=\"ended\">{}</b>", esc(s.shelf_finished)),
-        false => String::new(),
-    };
-    let (class, hidden) = hiding(past);
-    format!(
-        "<div class=\"sitting{class}\"{hidden} data-logged=\"{}\" data-day=\"{}\" data-from=\"{}\" \
-         data-to=\"{}\" data-from-page=\"{}\" data-to-page=\"{}\"><span class=\"day\">{}</span>\
-         <span class=\"time\">{}–{}</span><span class=\"pages\">{ended}{}</span><span class=\"length\">{}</span>\
-         <button type=\"button\" class=\"edit\" data-act=\"edit-sitting\">{}</button></div>",
-        esc(&sitting.logged),
-        esc(date::day_of(&sitting.from)),
-        esc(minute(&sitting.from)),
-        esc(minute(&sitting.to)),
-        sitting.from_page,
-        sitting.to_page,
-        esc(&day.map(|day| date::short_day(day, s)).unwrap_or_default()),
-        esc(minute(&sitting.from)),
-        esc(minute(&sitting.to)),
-        esc(&pages),
-        esc(&date::duration(secs, s)),
-        esc(w.edit)
-    )
+    let ended = closes.then(|| {
+        div()
+            .text_size(px(12.))
+            .mt(style::sink(12., 13.))
+            .font_weight(SEMIBOLD)
+            .text_color(c(look.ink))
+            .child(s.shelf_finished)
+    });
+    let edit = cx
+        .ui
+        .on(
+            div()
+                .id(SharedString::from(format!(
+                    "edit-sitting-{}",
+                    sitting.logged
+                )))
+                .flex_none()
+                .text_size(px(12.))
+                .mt(style::sink(12., 13.))
+                .text_color(c(look.soft))
+                .hover(|this| this.text_color(c(look.ink)))
+                .invisible()
+                .group_hover("sitting", |this| this.visible()),
+            Act::EditSitting(Box::new(Sitting {
+                kindle: serial.to_string(),
+                logged: sitting.logged.clone(),
+                day: date::day_of(&sitting.from).to_string(),
+                from: minute(&sitting.from).to_string(),
+                to: minute(&sitting.to).to_string(),
+                from_page: sitting.from_page.to_string(),
+                to_page: sitting.to_page.to_string(),
+            })),
+        )
+        .child(w.edit);
+    row.group("sitting")
+        .flex()
+        .items_start()
+        .gap(px(12.))
+        .py(px(7.))
+        .child(
+            div()
+                .flex_none()
+                .w(px(80.))
+                .child(day.map(|day| date::short_day(day, s)).unwrap_or_default()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(px(96.))
+                .text_color(c(look.soft))
+                .child(format!("{}–{}", minute(&sitting.from), minute(&sitting.to))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .justify_end()
+                .items_start()
+                .gap(px(10.))
+                .text_color(c(look.soft))
+                .children(ended)
+                .child(pages),
+        )
+        .child(
+            div()
+                .flex_none()
+                .w(px(80.))
+                .text_right()
+                .child(date::duration(secs, s)),
+        )
+        .child(edit)
+        .into_any_element()
 }
 
 /// `refusal`: why a paper book, its cover, a sitting or a highlight was not written, in the

@@ -2,15 +2,19 @@
 //! and running either way, each run of one book's beside its tile, narrowed by
 //! the Kindle's own search.
 
-use std::fmt::Write as _;
 use std::ops::RangeInclusive;
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, px};
 
 use readinglog_native::lang::counted;
 use readinglog_native::stats::Across;
 use readinglog_native::view::book as book_view;
 use readinglog_native::view::{Way, search};
 
-use super::{Ctx, Route, Words, book, chip, esc, tile};
+use super::style::{self, c};
+use super::{Ctx, Route, Words, book, tile};
+use crate::widget::sticky::Sticky;
 
 /// How the Journal lays its rows out, each as it stands under `Way::Down`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -35,8 +39,9 @@ impl Mode {
     }
 }
 
-pub(super) fn page(cx: &Ctx, mode: Mode, way: Way, query: &str) -> String {
+pub(super) fn page(cx: &Ctx, mode: Mode, way: Way, query: &str) -> AnyElement {
     let s = cx.s;
+    let look = &cx.look;
     let mut rows = search::listed_highlights(cx.stats, query, cx.uncovered);
     // `sort_by_key` is stable: each book's rows keep their newest-first order.
     if mode == Mode::Book {
@@ -45,86 +50,92 @@ pub(super) fn page(cx: &Ctx, mode: Mode, way: Way, query: &str) -> String {
     if way == Way::Up {
         rows.reverse();
     }
-    let mut out = format!(
-        "<header class=\"head\"><h1>{}</h1><input class=\"search\" type=\"search\" data-search=\"highlights\" \
-         value=\"{}\" placeholder=\"{}\"></header>",
-        esc(s.journal_tab),
-        esc(query),
-        esc(s.search_hint_journal)
-    );
+    let head = style::head()
+        .child(style::title(&cx.tag, s.journal_tab))
+        .child(
+            cx.search(query, s.search_hint_journal, false)
+                .mt(style::beside_title(style::boxed_baseline(
+                    super::SEARCH.0,
+                    super::SEARCH.1,
+                ))),
+        );
     let said = match rows.is_empty() {
         true => s.no_highlights_here.to_string(),
         false => counted(s.n_highlights, rows.len() as i64),
     };
-    // `rows` and `query` both empty: the lede alone, with no `.bar`.
+    let out = div().child(head);
+    // `rows` and `query` both empty: the lede alone, with no bar.
     if rows.is_empty() && query.is_empty() {
-        let _ = write!(out, "<p class=\"lede\">{}</p>", esc(&said));
-        return out;
+        return out.child(style::lede(look).child(said)).into_any_element();
     }
-    let to = |mode: Mode, way: Way| {
-        Route::Journal {
-            mode,
-            way,
-            query: query.to_string(),
-        }
-        .link()
+    let to = |mode: Mode, way: Way| Route::Journal {
+        mode,
+        way,
+        query: query.to_string(),
     };
-    let _ = write!(
-        out,
-        "<div class=\"bar\"><p class=\"lede\">{}</p><div class=\"chips\">",
-        esc(&said)
-    );
-    let w = Words::of(cx.lang);
-    for each in Mode::ALL {
-        chip(&mut out, &to(each, way), each.label(w), each == mode);
+    let w = cx.w;
+    let mut chips = style::chips();
+    for (nth, each) in Mode::ALL.into_iter().enumerate() {
+        chips = chips.child(cx.chip(
+            SharedString::from(format!("mode-{nth}")),
+            to(each, way),
+            each.label(w),
+            each == mode,
+        ));
     }
-    let _ = write!(
-        out,
-        "<a class=\"chip\" href=\"{}\">{}</a></div></div>",
-        to(mode, way.flipped()),
-        way.caret()
-    );
+    chips = chips.child(cx.chip("way", to(mode, way.flipped()), way.caret(), false));
+    let bar = style::bar()
+        .child(style::lede(look).mb_0().child(said))
+        .child(chips);
+    let mut out = out.child(bar);
     for held in rows.chunk_by(|a, b| a.book == b.book) {
-        out.push_str(&run(cx, held, query, None));
+        out = out.child(run(cx, held, query, None, false));
     }
-    out
+    out.into_any_element()
 }
 
 /// One book's `rows` beside its [`tile::tile`] over `over`, each as
 /// [`book::highlight`] sets it with `needle` washed; `over` `None` adds the
-/// day the book was last read.
+/// day the book was last read. `first` sets it straight under its heading.
 pub(super) fn run(
     cx: &Ctx,
     rows: &[Across<'_>],
     needle: &str,
     over: Option<RangeInclusive<i64>>,
-) -> String {
+    first: bool,
+) -> AnyElement {
     let at = rows[0].book;
     let book = &cx.stats.books[at];
     let last = match over {
-        Some(_) => String::new(),
-        None => match book_view::day_note(book.last_day, book, cx.s) {
-            said if said == book_view::DASH => String::new(),
-            said => format!(
-                "<p class=\"meta\">{} {}</p>",
-                esc(cx.s.last_read),
-                esc(&said)
-            ),
-        },
+        Some(_) => None,
+        None => Some(book_view::day_note(book.last_day, book, cx.s))
+            .filter(|said| said != book_view::DASH),
     };
-    let mut out = format!(
-        "<section class=\"run\"><aside>{}{last}</aside><div class=\"highlights\">",
-        tile::tile(cx, at, over)
-    );
-    for row in rows {
-        out.push_str(&book::highlight(
-            cx,
-            row.book,
-            row.highlight,
-            &row.notes,
-            needle,
-        ));
-    }
-    out.push_str("</div></section>");
-    out
+    let aside = div()
+        .child(tile::tile(cx, at, over, false))
+        .when_some(last, |this, said| {
+            this.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(c(cx.look.soft))
+                    .child(format!("{} {said}", cx.s.last_read)),
+            )
+        });
+    let highlights = div()
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .children(
+            rows.iter()
+                .map(|row| book::highlight(cx, row.book, row.highlight, &row.notes, needle)),
+        );
+    div()
+        .flex()
+        .gap(px(28.))
+        .mt(px(if first { 0. } else { 30. }))
+        .child(Sticky::new(aside, px(22.)).flex_none().w(px(150.)))
+        .child(highlights)
+        .into_any_element()
 }

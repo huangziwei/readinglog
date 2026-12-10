@@ -1,8 +1,8 @@
-//! `chart`: the charts as SVG drawn off `Stats` series: [`Look`] holds every colour as a literal,
+//! `chart`: the charts drawn off `Stats` series as [`Plot`]s: [`Look`] holds every colour,
 //! `charts::level` gives a day's step, and `book_graphs::cut_to` cuts the columns a book's two
 //! bands stand on.
 
-use std::fmt::Write as _;
+use gpui::FontWeight;
 
 use readinglog_native::date;
 use readinglog_native::lang::Strings;
@@ -11,17 +11,12 @@ use readinglog_native::stats::{Fold, Stats};
 use readinglog_native::ui::{charts, chrome};
 use readinglog_native::view::{alltime, book_graphs};
 
-use super::esc;
-use super::look::{Look, hex};
+use super::look::Look;
+use super::plot::{Anchor, Plot, char_wide, wide};
+use super::style::{BOLD, SEMIBOLD, c, ca};
+use super::{Act, Route};
 
-/// `open`: an `<svg>` `width` by `height`, its `font-family` drawn wherever a `<text>` takes no
-/// family from the page.
-fn open(width: f32, height: f32) -> String {
-    format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" \
-         width=\"{width}\" height=\"{height}\" font-family=\"-apple-system, system-ui, Helvetica Neue, sans-serif\">"
-    )
-}
+const NORMAL: FontWeight = FontWeight::NORMAL;
 
 /// `Weeks`: the year laid out a week to a column, `week` deciding the first row: the column of each
 /// day and how wide one column is.
@@ -59,7 +54,7 @@ impl Weeks {
 
 /// `strip`: one year as one strip, a column a week; `opened` and `today` bound the days filled, one
 /// before `opened` an outline; `day_link` opens each day with reading, `month_link` each month's
-/// name.
+/// name; its texts in the sans stack of `tag`.
 #[allow(clippy::too_many_arguments)]
 pub fn strip(
     stats: &Stats,
@@ -69,9 +64,10 @@ pub fn strip(
     look: &Look,
     today: i64,
     months: bool,
-    day_link: &dyn Fn(i64) -> String,
-    month_link: &dyn Fn(i64) -> String,
-) -> String {
+    day_link: &dyn Fn(i64) -> Route,
+    month_link: &dyn Fn(i64) -> Route,
+    tag: &str,
+) -> Plot {
     let gap = 3.0;
     let cell = weeks.pitch - gap;
     let top = if months { 18.0 } else { 0.0 };
@@ -82,71 +78,68 @@ pub fn strip(
         .map(|d| stats.day_seconds(d))
         .max()
         .unwrap_or(0);
-    let mut svg = open(width, height);
+    let mut plot = Plot::new(width, height, tag);
     if months {
         for month in 1..=12 {
             let day = date::days_from_civil(date::civil_from_days(weeks.first).0, month, 1);
             let x = weeks.left + weeks.column(day) as f32 * weeks.pitch;
-            let _ = write!(
-                svg,
-                "<a href=\"{}\"><text x=\"{x:.1}\" y=\"11\" font-size=\"11\" fill=\"{}\">{}</text></a>",
-                month_link(day),
-                hex(look.soft),
-                esc(s.months_short[(month - 1) as usize])
+            plot.link(Some(Act::Go(month_link(day))));
+            plot.text(
+                x,
+                11.0,
+                11.0,
+                Anchor::Start,
+                c(look.soft),
+                NORMAL,
+                s.months_short[(month - 1) as usize],
             );
         }
+        plot.link(None);
     }
     for row in [0usize, 2, 4] {
         let weekday = week.day_in(row);
-        let _ = write!(
-            svg,
-            "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"10\" text-anchor=\"end\" fill=\"{}\">{}</text>",
+        plot.text(
             weeks.left - 6.0,
             top + row as f32 * weeks.pitch + cell / 2.0 + 3.5,
-            hex(look.faint),
-            esc(s.weekdays_short[weekday])
+            10.0,
+            Anchor::End,
+            c(look.faint),
+            NORMAL,
+            s.weekdays_short[weekday],
         );
     }
     for day in weeks.first..=weeks.last.min(today) {
         let x = weeks.left + weeks.column(day) as f32 * weeks.pitch;
         let y = top + week.column_of(date::weekday(day)) as f32 * weeks.pitch;
         if day < opened {
-            let _ = write!(
-                svg,
-                "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"2.5\" fill=\"none\" stroke=\"{}\"/>",
+            plot.framed(
                 x + 0.5,
                 y + 0.5,
                 cell - 1.0,
                 cell - 1.0,
-                hex(look.rule)
+                None,
+                c(look.rule),
+                1.0,
+                2.5,
             );
             continue;
         }
         let secs = stats.day_seconds(day);
-        let fill = look.level(charts::level(secs, peak));
-        let ring = match day == today {
-            true => format!(" stroke=\"{}\" stroke-width=\"1.5\"", hex(look.ink)),
-            false => String::new(),
-        };
+        let fill = c(look.level(charts::level(secs, peak)));
         let tip = match secs {
             0 => date::long_day(day, s),
             _ => format!("{} · {}", date::long_day(day, s), date::duration(secs, s)),
         };
-        let rect = format!(
-            "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{cell:.1}\" height=\"{cell:.1}\" rx=\"2.5\" fill=\"{}\"{ring}><title>{}</title></rect>",
-            hex(fill),
-            esc(&tip)
-        );
         // `secs` 0 takes no link.
-        match secs > 0 {
-            true => {
-                let _ = write!(svg, "<a href=\"{}\">{rect}</a>", day_link(day));
-            }
-            false => svg.push_str(&rect),
+        plot.link((secs > 0).then(|| Act::Go(day_link(day))));
+        match day == today {
+            true => plot.framed(x, y, cell, cell, Some(fill), c(look.ink), 1.5, 2.5),
+            false => plot.rect(x, y, cell, cell, fill, 2.5),
         }
+        .tip(tip);
+        plot.link(None);
     }
-    svg.push_str("</svg>");
-    svg
+    plot
 }
 
 /// `ROW_H`: the widest a bar draws, the Kindle's `Theme::row_h` at the window's 14 px body.
@@ -166,21 +159,6 @@ const INSET: f32 = 5.0;
 
 /// `AXIS_PX`: the size an axis names its columns at.
 const AXIS_PX: f32 = 10.0;
-
-/// `char_wide`: how wide `c` sets at `px`: a Han or kana character a full `px`, a space or a stop
-/// three tenths of it, any other six tenths.
-fn char_wide(c: char, px: f32) -> f32 {
-    match c {
-        ' ' | '.' | ',' | ':' => px * 0.3,
-        c if c as u32 >= 0x2E80 => px,
-        _ => px * 0.6,
-    }
-}
-
-/// `wide`: how wide `text` sets at `px`, by [`char_wide`].
-fn wide(text: &str, px: f32) -> f32 {
-    text.chars().map(|c| char_wide(c, px)).sum()
-}
 
 /// `cell_gap`: the air between two cells of a row `count` columns across.
 fn cell_gap(count: usize) -> f32 {
@@ -509,7 +487,7 @@ fn clear_in(
 /// sets it, and each cut's run over its mark.
 #[allow(clippy::too_many_arguments)]
 fn bars(
-    svg: &mut String,
+    plot: &mut Plot,
     row: &Row,
     values: &[i64],
     rows: &[Vec<String>],
@@ -530,22 +508,17 @@ fn bars(
         })
         .collect();
     let set = settle(row, values, max, h, &rows);
-    let (foot, plot, bar) = (top + h, h - set.head, row.bar());
+    let (foot, band, bar) = (top + h, h - set.head, row.bar());
     let (line, cap) = (set.px * LINE / FIGURE_PX, set.px * 0.72);
     let mut taken: Vec<[f32; 4]> = Vec::new();
     for (at, value) in values.iter().enumerate() {
         if row.holds(at) || *value <= 0 {
             continue;
         }
-        let tall = plot * *value as f32 / max as f32;
+        let tall = band * *value as f32 / max as f32;
         let (x, y) = (row.opens(at), foot - tall);
         let colour = fill(at);
-        let _ = write!(
-            svg,
-            "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{bar:.1}\" height=\"{tall:.1}\" fill=\"{}\"><title>{}</title></rect>",
-            hex(colour),
-            esc(&tip(at))
-        );
+        plot.rect(x, y, bar, tall, c(colour), 0.0).tip(tip(at));
         let said = &set.said[at];
         if said.is_empty() {
             continue;
@@ -561,14 +534,16 @@ fn bars(
         let w = said.iter().map(|l| wide(l, set.px)).fold(0.0, f32::max);
         let centre = (x + bar / 2.0).clamp(w / 2.0, (row.width - w / 2.0).max(w / 2.0));
         for (nth, text) in said.iter().enumerate() {
-            let _ = write!(
-                svg,
-                "<text x=\"{centre:.1}\" y=\"{:.1}\" font-size=\"{:.1}\" text-anchor=\"middle\" fill=\"{}\" pointer-events=\"none\">{}</text>",
+            plot.text(
+                centre,
                 first + line * nth as f32,
                 set.px,
-                hex(ink),
-                esc(text)
-            );
+                Anchor::Middle,
+                c(ink),
+                NORMAL,
+                text.clone(),
+            )
+            .silent();
         }
         taken.push([
             centre - w / 2.0,
@@ -587,12 +562,14 @@ fn bars(
         let Some(x) = clear_in(row.cells[*at], w, spot, INSET / 2.0, &taken) else {
             continue;
         };
-        let _ = write!(
-            svg,
-            "<text x=\"{:.1}\" y=\"{baseline:.1}\" font-size=\"{FIGURE_PX}\" text-anchor=\"middle\" fill=\"{}\">{}</text>",
+        plot.text(
             x + w / 2.0,
-            hex(look.soft),
-            esc(said)
+            baseline,
+            FIGURE_PX,
+            Anchor::Middle,
+            c(look.soft),
+            NORMAL,
+            said.clone(),
         );
     }
 }
@@ -601,7 +578,7 @@ fn bars(
 /// in `every` and the last, each [`INSET`] clear of the next; a cut unnamed, the columns either
 /// side of it named first.
 fn names(
-    svg: &mut String,
+    plot: &mut Plot,
     row: &Row,
     every: usize,
     name: &dyn Fn(usize) -> String,
@@ -666,12 +643,14 @@ fn names(
     }
     let flanked = flanking.into_iter().map(|(_, x, w, said)| (x, w, said));
     for (x, w, said) in named.into_iter().chain(flanked) {
-        let _ = write!(
-            svg,
-            "<text x=\"{:.1}\" y=\"{y:.1}\" font-size=\"{AXIS_PX}\" text-anchor=\"middle\" fill=\"{}\">{}</text>",
+        plot.text(
             x + w / 2.0,
-            hex(look.faint),
-            esc(&said)
+            y,
+            AXIS_PX,
+            Anchor::Middle,
+            c(look.faint),
+            NORMAL,
+            said,
         );
     }
 }
@@ -685,7 +664,8 @@ pub fn fold(
     s: &Strings,
     look: &Look,
     width: f32,
-) -> String {
+    tag: &str,
+) -> Plot {
     columns(
         &fold.values,
         axis,
@@ -697,6 +677,7 @@ pub fn fold(
         look,
         width,
         120.0,
+        tag,
     )
 }
 
@@ -726,11 +707,12 @@ pub fn columns(
     busiest: Option<usize>,
     figure: &dyn Fn(i64) -> Vec<String>,
     tip: &dyn Fn(usize) -> String,
-    link: &dyn Fn(usize) -> Option<String>,
+    link: &dyn Fn(usize) -> Option<Route>,
     look: &Look,
     width: f32,
     plot: f32,
-) -> String {
+    tag: &str,
+) -> Plot {
     let gap = cell_gap(values.len());
     let cells = even_cells(values.len(), gap, width);
     let row = Row {
@@ -741,9 +723,9 @@ pub fn columns(
         width,
     };
     let rows: Vec<Vec<String>> = values.iter().map(|value| figure(*value)).collect();
-    let mut svg = open(width, plot + FOOT);
+    let mut out = Plot::new(width, plot + FOOT, tag);
     bars(
-        &mut svg,
+        &mut out,
         &row,
         values,
         &rows,
@@ -756,21 +738,17 @@ pub fn columns(
         tip,
         look,
     );
-    axis_under(&mut svg, &row, axis, every, plot, look);
+    axis_under(&mut out, &row, axis, every, plot, look);
     for (at, (x, cell)) in cells.iter().enumerate() {
         let Some(to) = link(at) else {
             continue;
         };
-        let _ = write!(
-            svg,
-            "<a href=\"{}\"><rect x=\"{x:.1}\" y=\"0\" width=\"{cell:.1}\" height=\"{:.1}\" fill=\"transparent\"><title>{}</title></rect></a>",
-            esc(&to),
-            plot + FOOT,
-            esc(&tip(at))
-        );
+        out.link(Some(Act::Go(to)));
+        out.rect(*x, 0.0, *cell, plot + FOOT, ca(look.card, 0.0), 0.0)
+            .tip(tip(at));
+        out.link(None);
     }
-    svg.push_str("</svg>");
-    svg
+    out
 }
 
 /// `spacing`: how many columns apart [`names`] names `axis` laid across `width`, the widest name
@@ -800,7 +778,8 @@ pub fn stacked(
     look: &Look,
     width: f32,
     plot: f32,
-) -> String {
+    tag: &str,
+) -> Plot {
     let gap = cell_gap(parts.len());
     let cells = even_cells(parts.len(), gap, width);
     let row = Row {
@@ -827,7 +806,7 @@ pub fn stacked(
         .collect();
     let set = over(&row, &tall, plot, &rows);
     let (bar, line) = (row.bar(), set.px * LINE / FIGURE_PX);
-    let mut svg = open(width, plot + FOOT);
+    let mut out = Plot::new(width, plot + FOOT, tag);
     for (at, column) in parts.iter().enumerate() {
         let x = row.opens(at);
         let mut top = plot;
@@ -837,12 +816,8 @@ pub fn stacked(
             }
             let h = *secs as f32 * scale;
             top -= h;
-            let _ = write!(
-                svg,
-                "<rect x=\"{x:.1}\" y=\"{top:.1}\" width=\"{bar:.1}\" height=\"{h:.1}\" fill=\"{}\"><title>{}</title></rect>",
-                hex(fill(part)),
-                esc(&tip(at, part))
-            );
+            out.rect(x, top, bar, h, c(fill(part)), 0.0)
+                .tip(tip(at, part));
         }
         let said = &set.said[at];
         if said.is_empty() {
@@ -852,34 +827,28 @@ pub fn stacked(
         let w = said.iter().map(|l| wide(l, set.px)).fold(0.0, f32::max);
         let centre = (x + bar / 2.0).clamp(w / 2.0, (width - w / 2.0).max(w / 2.0));
         for (nth, text) in said.iter().enumerate() {
-            let _ = write!(
-                svg,
-                "<text x=\"{centre:.1}\" y=\"{:.1}\" font-size=\"{:.1}\" text-anchor=\"middle\" fill=\"{}\" pointer-events=\"none\">{}</text>",
+            out.text(
+                centre,
                 first + line * nth as f32,
                 set.px,
-                hex(look.ink),
-                esc(text)
-            );
+                Anchor::Middle,
+                c(look.ink),
+                NORMAL,
+                text.clone(),
+            )
+            .silent();
         }
     }
-    axis_under(&mut svg, &row, axis, spacing(axis, width), plot, look);
-    svg.push_str("</svg>");
-    svg
+    axis_under(&mut out, &row, axis, spacing(axis, width), plot, look);
+    out
 }
 
 /// `axis_under`: the rule under a row of columns a band `plot` tall, and [`names`] for every
 /// `every`th of `axis` in the strip under it.
-fn axis_under(svg: &mut String, row: &Row, axis: &[String], every: usize, plot: f32, look: &Look) {
-    let _ = write!(
-        svg,
-        "<line x1=\"0\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{}\"/>",
-        plot + 0.5,
-        row.width,
-        plot + 0.5,
-        hex(look.rule)
-    );
+fn axis_under(out: &mut Plot, row: &Row, axis: &[String], every: usize, plot: f32, look: &Look) {
+    out.line(0.0, plot + 0.5, row.width, plot + 0.5, c(look.rule));
     names(
-        svg,
+        out,
         row,
         every,
         &|at| axis[at].clone(),
@@ -991,27 +960,16 @@ impl BookStrip {
 
     /// `axis`: the axis at `axis`: two slashes over each cut, and one column in a quarter of them
     /// named by [`names`].
-    fn axis(&self, svg: &mut String, axis: f32, s: &Strings, look: &Look) {
+    fn axis(&self, out: &mut Plot, axis: f32, s: &Strings, look: &Look) {
         for column in &self.breaks {
             let (x, w) = self.cells[*column];
             let mid = x + w / 2.0;
-            let _ = write!(
-                svg,
-                "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{w:.1}\" height=\"4\" fill=\"{}\"/>\
-                 <path d=\"M{:.1},{:.1} l4,-9 M{:.1},{:.1} l4,-9\" stroke=\"{}\" stroke-width=\"1.5\"/>",
-                x,
-                axis - 2.0,
-                hex(look.card),
-                mid - 5.0,
-                axis + 4.5,
-                mid + 1.0,
-                axis + 4.5,
-                hex(look.soft)
-            );
+            out.rect(x, axis - 2.0, w, 4.0, c(look.card), 0.0);
+            out.slashes(mid - 5.0, axis + 4.5, c(look.soft));
         }
         let every = (self.values.len() / 4).max(1);
         names(
-            svg,
+            out,
             &self.row(),
             every,
             &|at| self.name(at, s),
@@ -1024,16 +982,16 @@ impl BookStrip {
 /// `book_days`: the seconds of each column of the reading as the Kindle's Graphs tab draws the
 /// days: [`bars`] in the book's `tone` stating their time as `alltime::duration_rows` sets it,
 /// over the strip's own axis.
-pub fn book_days(strip: &BookStrip, s: &Strings, look: &Look, tone: [u8; 3]) -> String {
+pub fn book_days(strip: &BookStrip, s: &Strings, look: &Look, tone: [u8; 3], tag: &str) -> Plot {
     let (band, foot) = (150.0, 24.0);
-    let mut svg = open(strip.width, band + foot);
+    let mut out = Plot::new(strip.width, band + foot, tag);
     let rows: Vec<Vec<String>> = strip
         .values
         .iter()
         .map(|secs| alltime::duration_rows(*secs, s))
         .collect();
     bars(
-        &mut svg,
+        &mut out,
         &strip.row(),
         &strip.values,
         &rows,
@@ -1050,15 +1008,9 @@ pub fn book_days(strip: &BookStrip, s: &Strings, look: &Look, tone: [u8; 3]) -> 
         look,
     );
     let base = band + 0.5;
-    let _ = write!(
-        svg,
-        "<line x1=\"0\" y1=\"{base:.1}\" x2=\"{:.1}\" y2=\"{base:.1}\" stroke=\"{}\"/>",
-        strip.width,
-        hex(look.rule)
-    );
-    strip.axis(&mut svg, base, s, look);
-    svg.push_str("</svg>");
-    svg
+    out.line(0.0, base, strip.width, base, c(look.rule));
+    strip.axis(&mut out, base, s, look);
+    out
 }
 
 /// `book_graphs::placed` on the days' own columns, 0 % at the foot: each
@@ -1071,31 +1023,32 @@ pub fn book_sat(
     s: &Strings,
     look: &Look,
     tone: [u8; 3],
-) -> String {
+    tag: &str,
+) -> Plot {
     let (top, plot, foot) = (16.0, 140.0, 24.0);
     let height = top + plot + foot;
     let (side, air) = (7.0f32, 3.0f32);
     let y = |share: i64| top + plot - plot * share.clamp(0, 100) as f32 / 100.0;
-    let mut svg = open(strip.width, height);
+    let mut out = Plot::new(strip.width, height, tag);
     for share in [0, 25, 50, 75, 100] {
-        let _ = write!(
-            svg,
-            "<line x1=\"0\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{}\"/>",
+        out.line(
+            0.0,
             y(share) + 0.5,
             strip.width,
             y(share) + 0.5,
-            hex(look.rule)
+            c(look.rule),
         );
     }
     // 0, 50 and 100 named at the closing end, over their lines, as `charts::scatter` names them.
     for share in [0, 50, 100] {
-        let _ = write!(
-            svg,
-            "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"10\" text-anchor=\"end\" fill=\"{}\">{}</text>",
+        out.text(
             strip.width,
             y(share) - 3.0,
-            hex(look.faint),
-            esc(&s.percent_plain.replace("{d}", &share.to_string()))
+            10.0,
+            Anchor::End,
+            c(look.faint),
+            NORMAL,
+            s.percent_plain.replace("{d}", &share.to_string()),
         );
     }
     let placed = book_graphs::placed(stats, at, &strip.edges, strip.from, strip.to);
@@ -1115,7 +1068,7 @@ pub fn book_sat(
         let held = &placed[from..to];
         let (cx, cw) = strip.cells[column];
         let deep = held.len() as f32;
-        let (step, wide, left) = match deep > cw {
+        let (step, broad, left) = match deep > cw {
             true => (0.0, side, cx + (cw - side) / 2.0),
             false => {
                 let step = (side + air).min(cw / deep);
@@ -1125,20 +1078,10 @@ pub fn book_sat(
         for (nth, sitting) in held.iter().enumerate() {
             let x = left + step * nth as f32;
             let day = date::short_day(days.get(from + nth).copied().unwrap_or(strip.to), s);
-            let _ = write!(
-                svg,
-                "<rect x=\"{x:.1}\" y=\"{:.1}\" width=\"{wide:.1}\" height=\"1.5\" fill=\"{}\"/>",
-                top + plot + air,
-                hex(tone)
-            );
-            let mark = |svg: &mut String, share: i64, tip: &str| {
-                let _ = write!(
-                    svg,
-                    "<rect x=\"{x:.1}\" y=\"{:.1}\" width=\"{wide:.1}\" height=\"{side}\" fill=\"{}\"><title>{}</title></rect>",
-                    y(share) - side / 2.0,
-                    hex(tone),
-                    esc(tip)
-                );
+            out.rect(x, top + plot + air, broad, 1.5, c(tone), 0.0);
+            let mark = |out: &mut Plot, share: i64, tip: String| {
+                out.rect(x, y(share) - side / 2.0, broad, side, c(tone), 0.0)
+                    .tip(tip);
             };
             if sitting.stretches.is_empty() {
                 let tip = format!(
@@ -1146,7 +1089,7 @@ pub fn book_sat(
                     s.percent_plain
                         .replace("{d}", &sitting.progress.to_string())
                 );
-                mark(&mut svg, sitting.progress, &tip);
+                mark(&mut out, sitting.progress, tip);
                 continue;
             }
             for (opened, closed) in &sitting.stretches {
@@ -1154,23 +1097,17 @@ pub fn book_sat(
                 let (a, b) = (y(*opened), y(*closed));
                 let (high, tall) = (a.min(b), (a - b).abs());
                 match tall < side {
-                    true => mark(&mut svg, *closed, &tip),
+                    true => mark(&mut out, *closed, tip),
                     false => {
-                        let _ = write!(
-                            svg,
-                            "<rect x=\"{x:.1}\" y=\"{high:.1}\" width=\"{wide:.1}\" height=\"{tall:.1}\" fill=\"{}\"><title>{}</title></rect>",
-                            hex(tone),
-                            esc(&tip)
-                        );
+                        out.rect(x, high, broad, tall, c(tone), 0.0).tip(tip);
                     }
                 }
             }
         }
         from = to;
     }
-    strip.axis(&mut svg, top + plot + 0.5, s, look);
-    svg.push_str("</svg>");
-    svg
+    strip.axis(&mut out, top + plot + 0.5, s, look);
+    out
 }
 
 /// `secs` into a day as `HH:MM`.
@@ -1188,73 +1125,69 @@ fn hour_x(secs: i64, width: f32) -> f32 {
 
 /// `timeline`: one day's reading along its twenty-four hours, as `charts::timeline` draws it: a
 /// block for each stretch `Stats::day_blocks` holds, [`MOMENT`] at the least, the hours named
-/// every six, each block's times its `<title>`.
-pub fn timeline(blocks: &[(i64, i64)], look: &Look, width: f32, s: &Strings) -> String {
+/// every six, each block's times its tip.
+pub fn timeline(blocks: &[(i64, i64)], look: &Look, width: f32, s: &Strings, tag: &str) -> Plot {
     let (strip, axis) = (34.0, 18.0);
-    let mut svg = open(width, strip + axis);
-    let _ = write!(
-        svg,
-        "<rect x=\"0.5\" y=\"0.5\" width=\"{:.1}\" height=\"{:.1}\" fill=\"none\" stroke=\"{}\"/>",
+    let mut out = Plot::new(width, strip + axis, tag);
+    out.framed(
+        0.5,
+        0.5,
         width - 1.0,
         strip - 1.0,
-        hex(look.rule)
+        None,
+        c(look.rule),
+        1.0,
+        0.0,
     );
     for hour in (0..=24).step_by(6) {
         let x = hour_x(hour * 3600, width);
         let anchor = match hour {
-            0 => "start",
-            24 => "end",
-            _ => "middle",
+            0 => Anchor::Start,
+            24 => Anchor::End,
+            _ => Anchor::Middle,
         };
-        let _ = write!(
-            svg,
-            "<line x1=\"{x:.1}\" y1=\"1\" x2=\"{x:.1}\" y2=\"{:.1}\" stroke=\"{}\"/>\
-             <text x=\"{x:.1}\" y=\"{:.1}\" font-size=\"10\" text-anchor=\"{anchor}\" fill=\"{}\">{hour:02}</text>",
-            strip - 1.0,
-            hex(look.edge),
+        out.line(x, 1.0, x, strip - 1.0, c(look.edge));
+        out.text(
+            x,
             strip + 13.0,
-            hex(look.faint)
+            10.0,
+            anchor,
+            c(look.faint),
+            NORMAL,
+            format!("{hour:02}"),
         );
     }
     for (from, to) in blocks {
         let (x0, x1) = (hour_x(*from, width), hour_x(*to, width));
-        let _ = write!(
-            svg,
-            "<rect x=\"{x0:.1}\" y=\"3\" width=\"{:.1}\" height=\"{:.1}\" fill=\"{}\"><title>{}–{} · {}</title></rect>",
+        out.rect(
+            x0,
+            3.0,
             (x1 - x0).max(MOMENT),
             strip - 6.0,
-            hex(look.accent),
+            c(look.accent),
+            0.0,
+        )
+        .tip(format!(
+            "{}–{} · {}",
             clock(*from),
             clock(*to),
-            esc(&date::duration(to - from, s))
-        );
+            date::duration(to - from, s)
+        ));
     }
-    svg.push_str("</svg>");
-    svg
+    out
 }
 
 /// `spans`: one book's stretches of a day across the twenty-four hours of [`timeline`],
 /// [`MOMENT`] at the least, in the book's `tone`, over a track the width of the day.
-pub fn spans(blocks: &[(i64, i64)], look: &Look, tone: [u8; 3], width: f32) -> String {
-    let mut svg = open(width, 8.0);
-    let _ = write!(
-        svg,
-        "<rect x=\"0\" y=\"3\" width=\"{width:.1}\" height=\"2\" fill=\"{}\"/>",
-        hex(look.l0)
-    );
+pub fn spans(blocks: &[(i64, i64)], look: &Look, tone: [u8; 3], width: f32, tag: &str) -> Plot {
+    let mut out = Plot::new(width, 8.0, tag);
+    out.rect(0.0, 3.0, width, 2.0, c(look.l0), 0.0);
     for (from, to) in blocks {
         let (x0, x1) = (hour_x(*from, width), hour_x(*to, width));
-        let _ = write!(
-            svg,
-            "<rect x=\"{x0:.1}\" y=\"0\" width=\"{:.1}\" height=\"8\" fill=\"{}\"><title>{}–{}</title></rect>",
-            (x1 - x0).max(MOMENT),
-            hex(tone),
-            clock(*from),
-            clock(*to)
-        );
+        out.rect(x0, 0.0, (x1 - x0).max(MOMENT), 8.0, c(tone), 0.0)
+            .tip(format!("{}–{}", clock(*from), clock(*to)));
     }
-    svg.push_str("</svg>");
-    svg
+    out
 }
 
 /// `week`: the week opening on `first`, as `rhythm::week_columns` draws it: each day's name over a
@@ -1268,8 +1201,9 @@ pub fn week(
     look: &Look,
     s: &Strings,
     width: f32,
-    link: &dyn Fn(i64) -> String,
-) -> String {
+    link: &dyn Fn(i64) -> Route,
+    tag: &str,
+) -> Plot {
     let (head, plot, gap) = (24.0, 170.0, 10.0);
     let height = head + plot + 4.0;
     let column = (width - gap * 6.0) / 7.0;
@@ -1277,44 +1211,43 @@ pub fn week(
         .busiest_day(first..=first + 6)
         .map_or(0, |(_, secs)| secs)
         .max(1);
-    let mut svg = open(width, height);
+    let mut out = Plot::new(width, height, tag);
     for at in 0..7 {
         let day = first + at;
         let x = at as f32 * (column + gap);
         let name = readinglog_native::view::rhythm::day_name(day, s);
+        let secs = stats.day_seconds(day);
+        // `secs` over 0 sets the day in a link, its whole column stating the day.
+        if secs > 0 {
+            out.link(Some(Act::Go(link(day))));
+            out.rect(x, 0.0, column, height, ca(look.card, 0.0), 0.0)
+                .tip(format!(
+                    "{} · {}",
+                    date::long_day(day, s),
+                    date::duration(secs, s)
+                ));
+        }
         // `past` days hold no data: `name` stands faint over no line.
         let past = day > today;
-        let mut drawn = format!(
-            "<text x=\"{:.1}\" y=\"14\" font-size=\"12\" text-anchor=\"middle\" fill=\"{}\"{}>{}</text>",
+        out.text(
             x + column / 2.0,
-            hex(if past { look.faint } else { look.ink }),
-            if day == today {
-                " font-weight=\"700\""
-            } else {
-                ""
-            },
-            esc(&name)
+            14.0,
+            12.0,
+            Anchor::Middle,
+            c(if past { look.faint } else { look.ink }),
+            if day == today { BOLD } else { NORMAL },
+            name,
         );
         let base = head + plot;
         if !past {
-            let _ = write!(
-                drawn,
-                "<line x1=\"{x:.1}\" y1=\"{base:.1}\" x2=\"{:.1}\" y2=\"{base:.1}\" stroke=\"{}\"/>",
-                x + column,
-                hex(look.rule)
-            );
+            out.line(x, base, x + column, base, c(look.rule));
         }
-        let secs = stats.day_seconds(day);
         if secs > 0 {
             let label_h = 16.0;
             let h = ((plot - label_h) * secs as f32 / most as f32).max(2.0);
             let bw = column * 7.0 / 8.0;
             let (bx, by) = (x + (column - bw) / 2.0, base - h);
-            let _ = write!(
-                drawn,
-                "<rect x=\"{bx:.1}\" y=\"{by:.1}\" width=\"{bw:.1}\" height=\"{h:.1}\" fill=\"{}\"/>",
-                hex(look.bar)
-            );
+            out.rect(bx, by, bw, h, c(look.bar), 0.0);
             // `hours` cut into the bar's foot in `look.card`.
             let hours = stats.hours_over(day..=day);
             let busiest = hours.iter().copied().max().unwrap_or(0).max(1);
@@ -1328,36 +1261,28 @@ pub fn week(
                     continue;
                 }
                 let hh = (box_h * *at_hour as f32 / busiest as f32).max(2.0);
-                let _ = write!(
-                    drawn,
-                    "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{step:.1}\" height=\"{hh:.1}\" fill=\"{}\"/>",
+                out.rect(
                     left + hour as f32 * step,
                     base - pad - hh,
-                    hex(look.card)
+                    step,
+                    hh,
+                    c(look.card),
+                    0.0,
                 );
             }
-            let _ = write!(
-                drawn,
-                "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\" font-weight=\"600\" text-anchor=\"middle\" fill=\"{}\">{}</text>",
+            out.text(
                 x + column / 2.0,
                 by - 5.0,
-                hex(look.ink),
-                esc(&date::duration_tight(secs, s))
+                12.0,
+                Anchor::Middle,
+                c(look.ink),
+                SEMIBOLD,
+                date::duration_tight(secs, s),
             );
-            let _ = write!(
-                svg,
-                "<a href=\"{}\"><rect x=\"{x:.1}\" y=\"0\" width=\"{column:.1}\" height=\"{height:.1}\" fill=\"{}\" fill-opacity=\"0\"><title>{} · {}</title></rect>{drawn}</a>",
-                link(day),
-                hex(look.card),
-                esc(&date::long_day(day, s)),
-                esc(&date::duration(secs, s))
-            );
-        } else {
-            svg.push_str(&drawn);
         }
+        out.link(None);
     }
-    svg.push_str("</svg>");
-    svg
+    out
 }
 
 /// `LANES`: how many books a day of a month names in lanes, the rest counted in `+n`.
@@ -1401,8 +1326,9 @@ pub fn month(
     s: &Strings,
     tones: &[[u8; 3]],
     width: f32,
-    link: &dyn Fn(i64) -> String,
-) -> String {
+    link: &dyn Fn(i64) -> Route,
+    tag: &str,
+) -> Plot {
     let (year, month, _) = date::civil_from_days(first);
     let last = first + date::days_in_month(year, month) - 1;
     let (head, gap, cell_h) = (22.0, 6.0, 112.0);
@@ -1416,14 +1342,16 @@ pub fn month(
         .unwrap_or(0)
         .max(1);
     let lead = week.column_of(date::weekday(first)) as i64;
-    let mut svg = open(width, height);
+    let mut out = Plot::new(width, height, tag);
     for column in 0..7 {
-        let _ = write!(
-            svg,
-            "<text x=\"{:.1}\" y=\"14\" font-size=\"11\" text-anchor=\"middle\" fill=\"{}\">{}</text>",
+        out.text(
             column as f32 * (cell_w + gap) + cell_w / 2.0,
-            hex(look.faint),
-            esc(s.weekdays_short[week.day_in(column)])
+            14.0,
+            11.0,
+            Anchor::Middle,
+            c(look.faint),
+            NORMAL,
+            s.weekdays_short[week.day_in(column)],
         );
     }
     let (lane_top, lane_h) = (30.0, 17.0);
@@ -1451,50 +1379,52 @@ pub fn month(
             let Some(day) = day else { continue };
             let x = column as f32 * (cell_w + gap);
             let secs = stats.day_seconds(*day);
-            let mut cell = format!(
-                "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"5\" fill=\"{}\" stroke=\"{}\"{}/>",
+            // `secs` over 0 sets the cell in a link, a clear cover over it stating the day.
+            out.link((secs > 0).then(|| Act::Go(link(*day))));
+            let (ring, ringed) = match *day == today {
+                true => (look.ink, 1.5),
+                false => (look.rule, 1.0),
+            };
+            out.framed(
                 x + 0.5,
                 y + 0.5,
                 cell_w - 1.0,
                 cell_h - 1.0,
-                hex(look.card),
-                hex(match *day == today {
-                    true => look.ink,
-                    false => look.rule,
-                }),
-                if *day == today {
-                    " stroke-width=\"1.5\""
-                } else {
-                    ""
-                }
+                Some(c(look.card)),
+                c(ring),
+                ringed,
+                5.0,
             );
             let level = charts::level(secs, peak);
             if level > 0 {
-                let _ = write!(
-                    cell,
-                    "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"5\" rx=\"2\" fill=\"{}\"/>",
+                out.rect(
                     x + 1.0,
                     y + 1.0,
                     cell_w - 2.0,
-                    hex(look.level(level))
+                    5.0,
+                    c(look.level(level)),
+                    2.0,
                 );
             }
             let (_, _, dom) = date::civil_from_days(*day);
-            let _ = write!(
-                cell,
-                "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\" font-weight=\"600\" fill=\"{}\">{dom}</text>",
+            out.text(
                 x + 7.0,
                 y + 21.0,
-                hex(look.ink)
+                12.0,
+                Anchor::Start,
+                c(look.ink),
+                SEMIBOLD,
+                dom.to_string(),
             );
             if secs > 0 {
-                let _ = write!(
-                    cell,
-                    "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" text-anchor=\"end\" fill=\"{}\">{}</text>",
+                out.text(
                     x + cell_w - 7.0,
                     y + 21.0,
-                    hex(look.soft),
-                    esc(&date::duration_tight(secs, s))
+                    11.0,
+                    Anchor::End,
+                    c(look.soft),
+                    NORMAL,
+                    date::duration_tight(secs, s),
                 );
                 let hours = stats.hours_over(*day..=*day);
                 let step = ((cell_w - 14.0) / 24.0).max(1.0);
@@ -1504,25 +1434,23 @@ pub fn month(
                         continue;
                     }
                     let h = (10.0 * *at as f32 / tallest as f32).max(1.5);
-                    let _ = write!(
-                        cell,
-                        "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{step:.1}\" height=\"{h:.1}\" fill=\"{}\"/>",
+                    out.rect(
                         x + 7.0 + hour as f32 * step,
                         foot - h,
-                        hex(look.bar)
+                        step,
+                        h,
+                        c(look.bar),
+                        0.0,
                     );
                 }
-                let _ = write!(
-                    svg,
-                    "<a href=\"{}\">{cell}<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{cell_w:.1}\" height=\"{cell_h:.1}\" fill=\"{}\" fill-opacity=\"0\"><title>{} · {}</title></rect></a>",
-                    link(*day),
-                    hex(look.card),
-                    esc(&date::long_day(*day, s)),
-                    esc(&date::duration(secs, s))
-                );
-            } else {
-                svg.push_str(&cell);
+                out.rect(x, y, cell_w, cell_h, ca(look.card, 0.0), 0.0)
+                    .tip(format!(
+                        "{} · {}",
+                        date::long_day(*day, s),
+                        date::duration(secs, s)
+                    ));
             }
+            out.link(None);
         }
         // `lanes` runs reach past their own cell, each bar drawn over the cells.
         for (column, here) in lanes.iter().enumerate() {
@@ -1535,37 +1463,37 @@ pub fn month(
                 let w = cell_w - 12.0 + (cell_w + gap) * (run.span as f32 - 1.0);
                 let ly = y + lane_top + lane as f32 * lane_h;
                 let book = &stats.books[run.book];
-                let named = match super::language_of(&book.language, &book.title) {
-                    language if language.is_empty() => String::new(),
-                    language => format!(" xml:lang=\"{}\"", esc(&language)),
-                };
-                let _ = write!(
-                    svg,
-                    "<rect x=\"{x:.1}\" y=\"{ly:.1}\" width=\"{w:.1}\" height=\"{:.1}\" fill=\"{}\"><title>{}</title></rect>\
-                     <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"10.5\" fill=\"{}\" pointer-events=\"none\"{named}>{}</text>",
-                    lane_h - 3.0,
-                    hex(wash(tones[run.book])),
-                    esc(&book.title),
+                let named = super::language_of(&book.language, &book.title);
+                out.rect(x, ly, w, lane_h - 3.0, c(wash(tones[run.book])), 0.0)
+                    .tip(book.title.clone());
+                out.text_in(
                     x + 4.0,
                     ly + 10.5,
-                    hex(look.ink),
-                    esc(&clip(&book.title, w - 8.0, 10.5))
-                );
+                    10.5,
+                    Anchor::Start,
+                    c(look.ink),
+                    NORMAL,
+                    clip(&book.title, w - 8.0, 10.5),
+                    &named,
+                )
+                .silent();
             }
             let named = here.iter().flatten().count();
             let over = books[column].len().saturating_sub(named);
             if over > 0 {
                 let ly = y + lane_top + named.min(LANES - 1) as f32 * lane_h;
-                let _ = write!(
-                    svg,
-                    "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"10.5\" text-anchor=\"end\" fill=\"{}\" pointer-events=\"none\">+{over}</text>",
+                out.text(
                     x + cell_w - 12.0,
                     ly + 10.5 + if named >= LANES { lane_h } else { 0.0 },
-                    hex(look.soft)
-                );
+                    10.5,
+                    Anchor::End,
+                    c(look.soft),
+                    NORMAL,
+                    format!("+{over}"),
+                )
+                .silent();
             }
         }
     }
-    svg.push_str("</svg>");
-    svg
+    out
 }

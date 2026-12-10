@@ -5,7 +5,6 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
-use serde::Deserialize;
 
 use readinglog_native::covers::COVERS_DIR;
 use readinglog_native::date;
@@ -16,22 +15,20 @@ use crate::metadata::suggested_language;
 use crate::workspace::{Workspace, keep_written, now, write_file};
 
 /// `NewBook`: a paper book as the window adds it, `cover` naming a picture on disk to take as its
-/// cover; its row's language is the one its characters say, where they say one; the reader states
-/// one as a tag, as on any book.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// cover, its row's language the one its characters say, where they say one, any other stated by
+/// a `language` tag, as on any book.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewBook {
     pub title: String,
-    #[serde(default)]
     pub author: String,
     pub pages: i64,
-    #[serde(default)]
     pub cover: Option<String>,
 }
 
 /// `Read`: a sitting as the window logs it: its day (`YYYY-MM-DD`), the minute
 /// it opened and the minute it closed (`HH:MM`), the next day's where that is
 /// earlier, and the pages it opened and closed on.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Read {
     pub day: String,
     pub from: String,
@@ -66,9 +63,8 @@ impl Read {
 
 /// `Passage`: a highlight as the window types it: the page it is printed on, as printed, empty
 /// for none, and its words.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Passage {
-    #[serde(default)]
     pub page: String,
     pub words: String,
 }
@@ -170,8 +166,8 @@ fn source(ws: &Workspace, kindle: &str) -> Result<Source> {
 }
 
 /// `add_book` adds `book` to the record of the Kindle `kindle` names, at the clock's moment, its
-/// cover with it where it names one, and answers the key the book draws under; a cover that is no
-/// picture adds nothing.
+/// cover with it where it names one, and answers the key the book draws under; `add_book` adds
+/// nothing where the cover is no picture.
 pub fn add_book(ws: &Workspace, kindle: &str, book: &NewBook) -> Result<String> {
     let mut source = source(ws, kindle)?;
     let language = suggested_language(&book.title, &book.author).unwrap_or_default();
@@ -191,8 +187,8 @@ pub fn add_book(ws: &Workspace, kindle: &str, book: &NewBook) -> Result<String> 
 }
 
 /// `set_cover` takes the picture at `picture` as the cover of the book added at
-/// `added`, [`fitted`] and written beside the Kindle's covers here; the next
-/// sync puts it on the Kindle.
+/// `added`, [`fitted`] and written beside the Kindle's covers here, for the next
+/// sync to put on the Kindle.
 pub fn set_cover(ws: &Workspace, kindle: &str, added: &str, picture: &Path) -> Result<()> {
     let mut source = source(ws, kindle)?;
     source.record.paper_book(added).ok_or(Refusal::NoBook)?;
@@ -278,7 +274,7 @@ pub fn mark(ws: &Workspace, kindle: &str, added: &str, finished: bool) -> Result
 }
 
 /// `restart` sets the finished reading the book added at `added` stands in
-/// aside: the next sitting logged opens a new one.
+/// aside, the next sitting logged opening a new one.
 pub fn restart(ws: &Workspace, kindle: &str, added: &str) -> Result<()> {
     let mut source = source(ws, kindle)?;
     source.record.restart_paper(added, &now())?;
@@ -306,8 +302,8 @@ pub fn joining(ws: &Workspace, kindle: &str, added: &str) -> Result<(String, usi
     ))
 }
 
-/// `join` joins the paper book added at `added` to the Kindle book `key` names: its sittings,
-/// highlights and the notes written on it count as that book's from then on.
+/// `join` joins the paper book added at `added` to the Kindle book `key` names, its sittings,
+/// highlights and the notes written on it counting as that book's from then on.
 pub fn join(ws: &Workspace, kindle: &str, added: &str, key: &str) -> Result<()> {
     let mut source = source(ws, kindle)?;
     source.record.join_paper(added, key, &now())?;

@@ -13,46 +13,44 @@ path = "src/lib.rs"
 name = "readinglog-desktop"
 path = "src/main.rs"
 
-[build-dependencies]
-# `codegen` writes the window's context and its copies of `web/` and `icons/` from `build.rs`.
-tauri-build = { version = "2", features = ["codegen"] }
-
 [dependencies]
-# The window. `protocol-asset` serves the record's covers from disk.
-tauri = { version = "2", features = ["protocol-asset"] }
-# Picking a backup and the record's folder.
-tauri-plugin-dialog = "2"
-# Showing the record's folder in the Finder.
-tauri-plugin-opener = "2"
-# The record, the stats and the backups, read the way the Kindle reads them.
+# `gpui` and `gpui_platform`: the window and its macOS platform; `font-kit` sets the text, and
+# `runtime_shaders` compiles the Metal shaders at launch, needing no Metal toolchain at build.
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders"] }
+# `readinglog-native`: the record, the stats and the backups, read the way the Kindle reads them.
 readinglog-native = { path = "../native" }
-# Error propagation with context strings through an import and a build.
+# `anyhow`: errors carried up with their context through an import and a build.
 anyhow = "1"
-# `config.toml`, and the `highlights.toml`, `notes.toml` and `posts/` front matter
-# read once into the records.
+# `serde` and `toml`: `config.toml`, and the `highlights.toml`, `notes.toml` and `posts/` front
+# matter read once into the records.
 serde = { version = "1", features = ["derive"] }
-# The metadata a page hands `app.js` in its attributes, and what the window
-# sends a command, read the way Tauri reads it.
-serde_json = "1"
 toml = "1"
-# A note's Markdown, to HTML: `html` alone, no command line, no SIMD scanner.
-pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
-# A book's tone off its cover, and a paper book's cover read and written as JPEG:
-# pure-Rust decoders, JPEG, PNG, WebP, GIF and BMP.
+# `pulldown-cmark`: a note's Markdown read into blocks and runs, with no HTML, CLI or SIMD.
+pulldown-cmark = { version = "0.13", default-features = false }
+# `image`: a cover's tone; a paper book's cover read as JPEG, PNG, WebP, GIF or BMP, kept as JPEG.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
-# A Kindle over MTP, one with no mass storage (2024 and after), pinned exact.
+# `mtp-rs`: a Kindle over MTP, one with no mass storage (2024 and after), pinned exact.
 mtp-rs = "=0.15.0"
-# Drives `mtp-rs`'s async calls from the `Transport` trait's plain ones.
+# `futures` drives `mtp-rs`'s async calls from the `Transport` trait's plain ones.
 futures = "0.3"
-# The chunks an MTP upload streams, at the version `mtp-rs` resolves.
+# `bytes`: the chunks an MTP upload streams, at the version `mtp-rs` resolves.
 bytes = "1"
-# A mounted Kindle's serial off its USB `iSerial`, at the version `mtp-rs` resolves.
+# `nusb`: a mounted Kindle's serial off its USB `iSerial`, at the version `mtp-rs` resolves.
 nusb = "=0.2.3"
+# `unicode-segmentation`: a field's caret stepping over graphemes and words.
+unicode-segmentation = "1"
 
 [dev-dependencies]
-# An MTP Kindle backed by a folder, which the tests sync over.
+# `virtual-device`: an MTP Kindle backed by a folder, which the tests sync over.
 mtp-rs = { version = "=0.15.0", features = ["virtual-device"] }
 
-[features]
-# `cargo tauri build` turns this on: the window loads `web/` from the binary.
-custom-protocol = ["tauri/custom-protocol"]
+[target.'cfg(target_os = "macos")'.dependencies]
+# `objc2` and its AppKit and Foundation bindings: the `NSOpenPanel` picking a backup, a picture or
+# the record's folder, taking only the kinds of file asked for and stating what it is for, and the
+# About panel, at the versions `gpui_platform` resolves.
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSObject", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSWindow", "NSResponder", "block2", "objc2-uniform-type-identifiers"] }
+objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTType"] }

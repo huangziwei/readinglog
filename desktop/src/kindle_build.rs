@@ -14,7 +14,8 @@ use readinglog_native::update;
 /// folder, which `build.sh` writes after them.
 pub const STAMP: &str = "build.sha256";
 
-/// `CARRIED`: the folder of the app's resources holding the build, as `tauri.conf.json` maps it.
+/// `CARRIED`: the folder of the app's resources holding the build, where `./build.sh desktop`
+/// puts it.
 pub const CARRIED: &str = "kindle";
 
 /// `CONFIG`: the build's KUAL manifest, its `<version>` stamped by `build.sh`.

@@ -12,7 +12,6 @@ pub use readinglog_native::metadata::{
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
-use serde::{Deserialize, Serialize};
 
 use readinglog_native::font::Script;
 use readinglog_native::record::{Book, Record};
@@ -23,7 +22,7 @@ use links::{Linked, Links};
 
 /// `Named`: a book's Kindle by its cut serial, empty for the backups naming
 /// none, and the book's key and extent there.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Named {
     pub kindle: String,
     pub key: String,
@@ -62,15 +61,14 @@ impl Named {
 }
 
 /// `Change`: a field's new value, or `Back` to the book's own.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     To(String),
     Back,
 }
 
 /// `Retag`: a tag a book holds, `from`, and the tag it becomes, `to`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Retag {
     pub from: Tag,
     pub to: Tag,
@@ -78,8 +76,7 @@ pub struct Retag {
 
 /// `Patch`: what one edit changes on one book or many, each field `None`
 /// standing as it is.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Patch {
     pub title: Option<Change>,
     pub authors: Option<Change>,
@@ -170,11 +167,10 @@ impl Patch {
 /// `Undo`: the rows one edit replaced in one Kindle's record as they stood, a
 /// row stating no value for none and a link taken back for none; [`undo`] sets
 /// them back.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Undo {
     pub kindle: String,
     pub rows: Vec<Metadata>,
-    #[serde(default)]
     pub links: Vec<links::Link>,
 }
 
@@ -530,7 +526,7 @@ pub fn joined(names: &[String]) -> String {
 }
 
 /// `One`: one book's own patch, as `edit_metadata_each` takes it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct One {
     pub book: Named,
     pub patch: Patch,
@@ -919,43 +915,6 @@ mod tests {
             );
         }
         assert!(rename(&ws, &both, &By::Publisher(None), "P", "2026-10-31T10:00:06").is_err());
-    }
-
-    #[test]
-    fn the_json_app_js_sends_reads_as_the_commands_take_it() {
-        let patch: Patch = serde_json::from_str(
-            r#"{"publisher":{"to":"Example Press"},
-                "retag":[{"from":{"type":"genre","tag":"scifi"},"to":{"type":"genre","tag":"sci-fi"}}],
-                "add":[{"type":"pace","tag":"slow"}],"remove":[{"type":"genre","tag":"sci-fi"}]}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            patch,
-            Patch {
-                publisher: to("Example Press"),
-                retag: vec![Retag {
-                    from: tag("genre", "scifi"),
-                    to: tag("genre", "sci-fi"),
-                }],
-                add: vec![tag("pace", "slow")],
-                remove: vec![tag("genre", "sci-fi")],
-                ..Patch::default()
-            }
-        );
-        let by: By = serde_json::from_str(r#"{"author":"John Doe"}"#).unwrap();
-        assert_eq!(by, By::Author(Some("John Doe".into())));
-        let by: By = serde_json::from_str(r#"{"tag":["genre",null]}"#).unwrap();
-        assert_eq!(by, By::Tag("genre".into(), None));
-        assert_eq!(
-            serde_json::to_string(&By::Tag("language".into(), None)).unwrap(),
-            r#"{"tag":["language",null]}"#
-        );
-        let one: One = serde_json::from_str(
-            r#"{"book":{"kindle":"G0K1-0001","key":"B1","extent":7},
-                "patch":{"add":[{"type":"language","tag":"Japanese"}]}}"#,
-        )
-        .unwrap();
-        assert_eq!(one.patch.add, vec![tag("language", "Japanese")]);
     }
 
     #[test]

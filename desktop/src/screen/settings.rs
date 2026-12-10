@@ -1,30 +1,75 @@
-//! Config: the Kindle's settings in the sections, order and words of its own
-//! config page, the record's folder, Reset and the backups; and the welcome a
-//! record holding no sitting opens on.
+//! Config: the Kindle's settings in the sections, order and words of its own config page, the
+//! record's folder, Reset and the backups; and the welcome a record holding no sitting opens on.
 
-use std::fmt::Write as _;
 use std::path::Path;
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div, px,
+    relative,
+};
 
 use readinglog_native::backup;
 use readinglog_native::lang::Strings;
 use readinglog_native::record::Record;
 use readinglog_native::view::config::{self, Summary};
 
-use super::{Shown, Words, esc};
+use super::act::{Act, Held, Ui};
+use super::look::Look;
+use super::style::{self, BOLD, MONO, c};
+use super::{Shown, Words};
 use crate::workspace::{self, RECORD, Workspace};
 
-pub(super) fn page(ws: &Workspace, shown: Option<&Shown>, s: &Strings, w: &Words) -> String {
+/// `rows`: a card of `rows`, each over a rule but the last.
+fn rows(look: &Look, rows: Vec<Div>) -> Div {
+    let last = rows.len().saturating_sub(1);
+    style::card(look).children(rows.into_iter().enumerate().map(|(nth, row)| {
+        row.flex()
+            .justify_between()
+            .items_center()
+            .gap(px(16.))
+            .py(px(7.))
+            .text_size(px(13.))
+            .when(nth < last, |this| {
+                this.border_b_1().border_color(c(look.rule))
+            })
+    }))
+}
+
+/// `acts`: a row's buttons at its right, never wrapping.
+fn acts() -> Div {
+    div().flex().flex_none().items_center().whitespace_nowrap()
+}
+
+/// `act`: 6 px after what is before it, asking for `act`.
+fn act(look: &Look, ui: &Ui, id: impl Into<SharedString>, act: Act, said: &str) -> AnyElement {
+    ui.on(style::act(look).id(id.into()).ml(px(6.)), act)
+        .child(said.to_string())
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn page(
+    ws: &Workspace,
+    shown: Option<&Shown>,
+    s: &Strings,
+    w: &Words,
+    look: &Look,
+    tag: &str,
+    ui: &Ui,
+    _held: &Held,
+) -> AnyElement {
     let offered = workspace::offered(ws.config.lang());
-    let set = |key: &str| -> &str {
+    let set = |key: &str| -> String {
         match key {
-            "language" => &ws.config.language,
-            "week_start" => &ws.config.week_start,
-            "color_scheme" => &ws.config.color_scheme,
-            "figures" => &ws.config.figures,
-            "sitting_floor" => &ws.config.sitting_floor,
-            "show_unnamed" => &ws.config.show_unnamed,
-            "show_uncovered" => &ws.config.show_uncovered,
-            _ => "",
+            "language" => ws.config.language.clone(),
+            "week_start" => ws.config.week_start.clone(),
+            "color_scheme" => ws.config.color_scheme.clone(),
+            "figures" => ws.config.figures.clone(),
+            "sitting_floor" => ws.config.sitting_floor.clone(),
+            "show_unnamed" => ws.config.show_unnamed.clone(),
+            "show_uncovered" => ws.config.show_uncovered.clone(),
+            _ => String::new(),
         }
     };
     let summary = shown.map(|shown| {
@@ -38,7 +83,7 @@ pub(super) fn page(ws: &Workspace, shown: Option<&Shown>, s: &Strings, w: &Words
     let recorded = summary
         .as_ref()
         .and_then(|summary| config::recorded(summary, s));
-    let mut out = format!("<header class=\"head\"><h1>{}</h1></header>", esc(s.config));
+    let mut out = div().child(style::head().child(style::title(tag, s.config)));
     let sections: [(&str, &[&str]); 3] = [
         (s.interface, &["language", "color_scheme"]),
         (s.the_calendar, &["week_start"]),
@@ -49,116 +94,133 @@ pub(super) fn page(ws: &Workspace, shown: Option<&Shown>, s: &Strings, w: &Words
     ];
     for (heading, keys) in sections {
         let said = match heading == s.the_record {
-            true => recorded.clone().unwrap_or_default(),
-            false => String::new(),
+            true => recorded.clone().filter(|said| !said.is_empty()),
+            false => None,
         };
-        let _ = write!(
-            out,
-            "<section><h2>{}<span class=\"said\">{}</span></h2><div class=\"card rows\">",
-            esc(heading),
-            esc(&said)
-        );
+        let mut lines: Vec<Div> = Vec::new();
         for key in keys.iter() {
             let Some(setting) = offered.iter().find(|o| o.key == *key) else {
                 continue;
             };
-            let _ = write!(
-                out,
-                "<div class=\"row\"><span>{}</span><span class=\"chips\">",
-                esc(&setting.label)
+            let held = set(setting.key);
+            let chips = setting.picks.iter().enumerate().map(|(nth, pick)| {
+                ui.on(
+                    style::chip(look, pick.token == held.trim())
+                        .id(SharedString::from(format!("set-{}-{nth}", setting.key))),
+                    Act::Set(setting.key, pick.token.clone()),
+                )
+                .child(pick.label.clone())
+            });
+            lines.push(
+                div()
+                    .child(div().text_color(c(look.soft)).child(setting.label.clone()))
+                    .child(style::chips().children(chips)),
             );
-            for pick in &setting.picks {
-                let _ = write!(
-                    out,
-                    "<button type=\"button\" class=\"chip{}\" data-set=\"{}\" data-value=\"{}\">{}</button>",
-                    if pick.token == set(setting.key).trim() {
-                        " on"
-                    } else {
-                        ""
-                    },
-                    setting.key,
-                    esc(&pick.token),
-                    esc(&pick.label)
-                );
-            }
-            out.push_str("</span></div>");
         }
         if heading == s.the_record {
-            let dir = ws.dir.to_string_lossy();
-            let _ = write!(
-                out,
-                "<div class=\"row\"><span class=\"path\">{}</span><span class=\"acts\">\
-                 <button type=\"button\" data-act=\"reveal\" data-path=\"{}\">{}</button>\
-                 <button type=\"button\" data-act=\"folder\">{}</button></span></div>",
-                esc(&dir),
-                esc(&dir),
-                esc(w.show_folder),
-                esc(w.change_folder)
+            let dir = ws.dir.to_string_lossy().to_string();
+            lines.push(
+                div()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .font_family(MONO)
+                            .text_size(px(12.))
+                            .text_color(c(look.soft))
+                            .child(dir),
+                    )
+                    .child(
+                        acts()
+                            .child(act(
+                                look,
+                                ui,
+                                "reveal",
+                                Act::Reveal(ws.dir.clone()),
+                                w.show_folder,
+                            ))
+                            .child(act(look, ui, "folder", Act::ChooseFolder, w.change_folder)),
+                    ),
             );
-            // `reset`: one button, standing where `ws.kept` names an entry.
             if !ws.kept().is_empty() {
-                let _ = write!(
-                    out,
-                    "<div class=\"row\"><span>{}</span><span class=\"acts\">\
-                     <button type=\"button\" data-act=\"reset\">{}</button></span></div>",
-                    esc(s.reset_row),
-                    esc(w.remove_everything)
+                lines.push(
+                    div()
+                        .child(div().text_color(c(look.soft)).child(s.reset_row))
+                        .child(acts().child(act(
+                            look,
+                            ui,
+                            "reset",
+                            Act::Reset,
+                            w.remove_everything,
+                        ))),
                 );
             }
         }
-        out.push_str("</div></section>");
-    }
-    out.push_str(&backups(ws, s, w));
-    out
-}
-
-/// Every backup in the record's folder, newest first, as the Kindle's own list
-/// states it against its own folder's record, each with its delete, and under
-/// them the delete for them all.
-fn backups(ws: &Workspace, s: &Strings, w: &Words) -> String {
-    let every = ws.every_backup();
-    let mut rows = Vec::new();
-    for run in every.chunk_by(|a, b| a.0 == b.0) {
-        let own = Record::load(&run[0].0.join(RECORD));
-        for (_, held) in run {
-            rows.push((held, config::row(held, &stated(&held.path), &own, s)));
-        }
-    }
-    if rows.is_empty() {
-        return String::new();
-    }
-    rows.sort_by(|a, b| b.0.stamp.cmp(&a.0.stamp));
-    let said = s.n_files.replace("{n}", &rows.len().to_string()).replace(
-        "{size}",
-        &config::bytes(rows.iter().map(|(b, _)| b.bytes).sum()),
-    );
-    let mut out = format!(
-        "<section><h2>{}<span class=\"said\">{}</span></h2><div class=\"card rows\">",
-        esc(s.backups_row),
-        esc(&said)
-    );
-    for (held, row) in &rows {
-        let _ = write!(
-            out,
-            "<div class=\"row\"><span>{}<br><small>{}</small></span><span class=\"acts\">{}\
-             <button type=\"button\" data-act=\"delete\" data-path=\"{}\">{}</button></span></div>",
-            esc(&row.when),
-            esc(&row.holds),
-            esc(&row.size),
-            esc(&held.path.to_string_lossy()),
-            esc(w.delete)
+        out = out.child(
+            style::section()
+                .child(style::section_head(look, heading, said))
+                .child(rows(look, lines)),
         );
     }
-    let _ = write!(
-        out,
-        "</div><p class=\"acts below\"><button type=\"button\" data-act=\"delete-all\">{}</button></p></section>",
-        esc(w.delete_all)
-    );
-    out
+    out.children(backups(ws, s, w, look, ui)).into_any_element()
 }
 
-/// What the backup at `at` states of itself, the record inside it standing in
-/// for the sittings and days an `about.tsv` naming no first day leaves out.
+/// `backups`: every backup in the record's folder, newest first, as the Kindle's own list states
+/// it against its own folder's record, each with its delete, and under them the delete for them
+/// all; `None` where the folder holds none.
+fn backups(ws: &Workspace, s: &Strings, w: &Words, look: &Look, ui: &Ui) -> Option<AnyElement> {
+    let every = ws.every_backup();
+    let mut held = Vec::new();
+    for run in every.chunk_by(|a, b| a.0 == b.0) {
+        let own = Record::load(&run[0].0.join(RECORD));
+        for (_, backup) in run {
+            held.push((backup, config::row(backup, &stated(&backup.path), &own, s)));
+        }
+    }
+    if held.is_empty() {
+        return None;
+    }
+    held.sort_by(|a, b| b.0.stamp.cmp(&a.0.stamp));
+    let said = s.n_files.replace("{n}", &held.len().to_string()).replace(
+        "{size}",
+        &config::bytes(held.iter().map(|(b, _)| b.bytes).sum()),
+    );
+    let lines: Vec<Div> = held
+        .iter()
+        .enumerate()
+        .map(|(nth, (backup, row))| {
+            div()
+                .child(
+                    div()
+                        .text_color(c(look.soft))
+                        .child(row.when.clone())
+                        .child(div().text_size(px(10.8)).child(row.holds.clone())),
+                )
+                .child(acts().child(row.size.clone()).child(act(
+                    look,
+                    ui,
+                    format!("delete-{nth}"),
+                    Act::DeleteBackup(backup.path.clone()),
+                    w.delete,
+                )))
+        })
+        .collect();
+    Some(
+        style::section()
+            .child(style::section_head(look, s.backups_row, Some(said)))
+            .child(rows(look, lines))
+            .child(div().mt(px(10.)).flex().justify_end().child(act(
+                look,
+                ui,
+                "delete-all",
+                Act::DeleteBackups,
+                w.delete_all,
+            )))
+            .into_any_element(),
+    )
+}
+
+/// What the backup at `at` states of itself, the record inside it standing in for the sittings
+/// and days an `about.tsv` naming no first day leaves out.
 fn stated(at: &Path) -> backup::About {
     let said = backup::about(at).unwrap_or_default();
     if said.is_empty() || !said.first.is_empty() {
@@ -178,23 +240,70 @@ fn stated(at: &Path) -> backup::About {
     }
 }
 
-/// The page a record holding no sitting opens on: a backup to drop or pick, the
-/// card of the Kindle plugged in, and where a Kindle keeps its backups.
-pub(super) fn welcome(w: &Words, kindle: Option<&str>) -> String {
-    let mut out = format!(
-        "<div class=\"welcome\"><h1>Reading Log</h1><p class=\"lede\">{}</p>\
-         <button type=\"button\" class=\"drop\" data-act=\"pick\">{}</button>",
-        esc(w.drop_hint),
-        esc(w.choose_backup)
-    );
-    if let Some(serial) = kindle {
-        out.push_str(&super::kindle_card(
+/// `welcome`: the page a record holding no sitting opens on, 12 % of the window's `height` down:
+/// a backup to drop or pick, the card of the Kindle plugged in, and where a Kindle keeps its
+/// backups.
+pub(super) fn welcome(
+    w: &Words,
+    kindle: Option<&str>,
+    look: &Look,
+    tag: &str,
+    ui: &Ui,
+    held: &Held,
+    height: f32,
+) -> AnyElement {
+    let drop = ui
+        .on(
+            div()
+                .id("drop")
+                .w_full()
+                .mt(px(26.))
+                .mb(px(18.))
+                .py(px(46.))
+                .px(px(20.))
+                .border_2()
+                .border_dashed()
+                .border_color(c(look.rule))
+                .rounded(px(14.))
+                .bg(c(look.card))
+                .text_color(c(look.soft))
+                .text_size(px(15.))
+                .hover(|this| this.border_color(c(look.accent)).text_color(c(look.ink))),
+            Act::PickBackup,
+        )
+        .child(w.choose_backup);
+    let card = kindle.map(|serial| {
+        super::kindle_card(
             w,
             crate::kindles::model(serial),
             serial,
-            " wide",
-        ));
-    }
-    let _ = write!(out, "<p class=\"hint\">{}</p></div>", esc(w.where_backups));
-    out
+            look,
+            ui,
+            held,
+            false,
+        )
+    });
+    div()
+        .max_w(px(560.))
+        .mt(px(height * 0.12))
+        .mx_auto()
+        .text_center()
+        .child(
+            style::serif(div(), tag)
+                .text_size(px(34.))
+                .font_weight(BOLD)
+                .line_height(relative(1.45))
+                .mb(px(10.))
+                .child("Reading Log"),
+        )
+        .child(style::lede(look).child(w.drop_hint))
+        .child(drop)
+        .children(card)
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(c(look.faint))
+                .child(w.where_backups),
+        )
+        .into_any_element()
 }

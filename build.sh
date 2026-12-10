@@ -12,7 +12,7 @@ TREE="$ROOT/device/extensions/readinglog"
 # and dotfiles, in path order. A Kindle's copy says which build it runs.
 STAMP="$TREE/build.sha256"
 OUT="$TREE/bin/readinglog"
-# $BUNDLE is the app `cargo tauri build` writes, `productName` in desktop/tauri.conf.json.
+# $BUNDLE is the app `desktop` assembles.
 BUNDLE="$ROOT/target/release/bundle/macos/Reading Log.app"
 INSTALLED="/Applications/Reading Log.app"
 
@@ -33,10 +33,7 @@ sha256() {
 }
 
 # `stage SRC DEST NOTE` gives DEST the bytes of SRC, and leaves DEST untouched
-# where it holds them already, saying which, with NOTE. The desktop's compile
-# watches $TREE by mtime (tauri-build's `rerun-if-changed` on the folder), so a
-# file rewritten with the bytes it held, or one made in $TREE and moved, would
-# compile the app again with nothing new in it.
+# where it holds them already, saying which, with NOTE.
 stage() {
     if cmp -s "$1" "$2"; then
         echo "==> unchanged ${2#"$ROOT/"}$3"
@@ -130,15 +127,11 @@ Kindle by itself.
 EOF
 }
 
-# `desktop` builds $BUNDLE from desktop/, carrying $TREE as `native` staged it,
-# and puts it at $INSTALLED, any app standing there removed first.
+# `desktop` builds readinglog-desktop and assembles $BUNDLE round it: its
+# Info.plist, desktop/icons/icon.icns, and $TREE as `native` staged it in
+# Contents/Resources/kindle; then puts it at $INSTALLED, any app standing there
+# removed first.
 desktop() {
-    if ! cargo tauri --version >/dev/null 2>&1; then
-        echo "error: the Tauri CLI is not installed" >&2
-        echo "       fix: cargo install tauri-cli --version '^2' --locked" >&2
-        exit 1
-    fi
-
     # The app carries $TREE whole: every file $STAMP names, as it names it.
     if ! (cd "$TREE" && sha256 -c build.sha256 >/dev/null); then
         echo "error: device/extensions/readinglog/ is not the build its build.sha256 names" >&2
@@ -147,11 +140,50 @@ desktop() {
     fi
 
     echo "==> building Reading Log $VERSION for this Mac"
-    (cd "$ROOT/desktop" && cargo tauri build)
-    if [ ! -d "$BUNDLE" ]; then
-        echo "error: no app at $BUNDLE" >&2
-        exit 1
-    fi
+    cargo build --manifest-path "$ROOT/Cargo.toml" --release \
+        -p readinglog-desktop --bin readinglog-desktop
+
+    rm -rf "$BUNDLE"
+    mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
+    cp "$ROOT/target/release/readinglog-desktop" "$BUNDLE/Contents/MacOS/readinglog-desktop"
+    cp "$ROOT/desktop/icons/icon.icns" "$BUNDLE/Contents/Resources/icon.icns"
+    ditto "$TREE" "$BUNDLE/Contents/Resources/kindle"
+    cat > "$BUNDLE/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>English</string>
+	<key>CFBundleDisplayName</key>
+	<string>Reading Log</string>
+	<key>CFBundleExecutable</key>
+	<string>readinglog-desktop</string>
+	<key>CFBundleIdentifier</key>
+	<string>app.readinglog.desktop</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Reading Log</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$VERSION</string>
+	<key>CFBundleVersion</key>
+	<string>$VERSION</string>
+	<key>CSResourcesFileMapped</key>
+	<true/>
+	<key>LSMinimumSystemVersion</key>
+	<string>10.13</string>
+	<key>CFBundleIconFile</key>
+	<string>icon.icns</string>
+	<key>LSRequiresCarbon</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>
+EOF
 
     rm -rf "$INSTALLED"
     ditto "$BUNDLE" "$INSTALLED"
