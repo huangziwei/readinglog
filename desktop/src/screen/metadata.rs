@@ -19,7 +19,7 @@ use readinglog_native::view::{Shelf, Sort, Way, Window, alltime};
 use super::act::{Act, Editing, Key, Offer, Same, Sheet};
 use super::look::Look;
 use super::style::{self, SEMIBOLD, c, drop};
-use super::{Ctx, Route, chart, labelled, language_of, split};
+use super::{Card, Ctx, Route, chart, labelled, language_of, split};
 use crate::metadata::links::{Linked, Linking, Name};
 use crate::metadata::{self, By, Change, Named, Patch, Tag, Values, names};
 
@@ -461,173 +461,181 @@ pub(super) fn listed(
 ) -> Option<AnyElement> {
     let w = cx.w;
     let look = &cx.look;
-    let (types, tags) = in_use(cx);
+    let used = cx.held.blocks.kept("listed-in-use", || in_use(cx));
+    let (types, tags) = &*used;
     if types.is_empty() {
         return None;
     }
-    let spelled = spelled(cx);
-    let (_, among) = held_among(cx, shown.iter().copied());
-    let names = |held: &By, r#type: &str, tag: Option<&str>| match held {
-        By::Tag(t, held) if cx.linked.same(Name::Type(t), Name::Type(r#type)) => {
-            match (held, tag) {
-                (Some(held), Some(tag)) => {
-                    cx.linked.same(Name::Tag(t, held), Name::Tag(r#type, tag))
+    let block = cx.block(("listed", 0), || {
+        let spelled = cx.held.blocks.kept("listed-spelled", || spelled(cx));
+        let among = cx
+            .held
+            .blocks
+            .kept("listed-among", || held_among(cx, shown.iter().copied()).1);
+        let names = |held: &By, r#type: &str, tag: Option<&str>| match held {
+            By::Tag(t, held) if cx.linked.same(Name::Type(t), Name::Type(r#type)) => {
+                match (held, tag) {
+                    (Some(held), Some(tag)) => {
+                        cx.linked.same(Name::Tag(t, held), Name::Tag(r#type, tag))
+                    }
+                    (None, None) => true,
+                    _ => false,
                 }
-                (None, None) => true,
-                _ => false,
             }
-        }
-        _ => false,
-    };
-    // `pill`: whether `r#type`'s `tag` (`None`, not set) is lit, and the route taking it off
-    // `by` where it is, adding it where it is not.
-    let lit_pill = |r#type: &str, tag: Option<&str>| {
-        let lit = by.iter().any(|held| names(held, r#type, tag));
-        let link = match lit {
-            true => by
-                .iter()
-                .filter(|held| !names(held, r#type, tag))
-                .cloned()
-                .collect(),
-            false => {
-                let mut more = by.to_vec();
-                more.push(By::Tag(r#type.to_string(), tag.map(str::to_string)));
-                more
-            }
+            _ => false,
         };
-        (lit, to(link, false))
-    };
-    let held = |r#type: &str, tag: &str| {
-        among
-            .iter()
-            .find(|(t, g, _)| t == r#type && g == tag)
-            .map_or(0, |(.., n)| *n)
-    };
-    let unset = |r#type: &str| {
-        let none = By::Tag(r#type.to_string(), None);
-        shown
-            .iter()
-            .filter(|at| none.holds(&values(cx, **at), cx.linked))
-            .count()
-    };
-    let mut out = div()
-        .grid()
-        .grid_cols_max_content(2)
-        .flex_1()
-        .min_w_0()
-        .items_start()
-        .gap_x(px(14.))
-        .gap_y(px(6.));
-    for (row, (r#type, _)) in types.iter().enumerate() {
-        let mut under: Vec<&str> = tags
-            .iter()
-            .filter(|(t, ..)| t == r#type)
-            .map(|(_, tag, _)| tag.as_str())
-            .collect();
-        let numbered = under.iter().all(|tag| tag.parse::<i64>().is_ok());
-        if numbered {
-            under.sort_by_key(|tag| tag.parse::<i64>().unwrap_or(0));
-        }
-        let mut offered: Vec<(&str, bool, Route, usize)> = under
-            .into_iter()
-            .filter_map(|tag| {
-                let (lit, link) = lit_pill(r#type, Some(tag));
-                let n = held(r#type, tag);
-                (lit || n > 0).then_some((tag, lit, link, n))
-            })
-            .collect();
-        if !numbered {
-            offered.sort_by_key(|offer| std::cmp::Reverse(offer.3));
-        }
-        let (lit_unset, unset_link) = lit_pill(r#type, None);
-        let unset_n = unset(r#type);
-        if offered.is_empty() && !lit_unset && unset_n == 0 {
-            continue;
-        }
-        let row_of = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.))
-            .min_h(px(24.));
-        if editing {
-            let fields: Vec<AnyElement> = offered
+        // `lit_pill`: whether `r#type`'s `tag` (`None`, not set) is lit, and the route taking it
+        // off `by` where it is, adding it where it is not.
+        let lit_pill = |r#type: &str, tag: Option<&str>| {
+            let lit = by.iter().any(|held| names(held, r#type, tag));
+            let link = match lit {
+                true => by
+                    .iter()
+                    .filter(|held| !names(held, r#type, tag))
+                    .cloned()
+                    .collect(),
+                false => {
+                    let mut more = by.to_vec();
+                    more.push(By::Tag(r#type.to_string(), tag.map(str::to_string)));
+                    more
+                }
+            };
+            (lit, to(link, false))
+        };
+        let held = |r#type: &str, tag: &str| {
+            among
                 .iter()
-                .enumerate()
-                .flat_map(|(nth, (tag, ..))| tag_fields(cx, r#type, tag, &spelled, row, nth))
+                .find(|(t, g, _)| t == r#type && g == tag)
+                .map_or(0, |(.., n)| *n)
+        };
+        let unset = cx.held.blocks.kept("listed-unset", || {
+            let held: Vec<Values> = shown.iter().map(|at| values(cx, *at)).collect();
+            types
+                .iter()
+                .map(|(r#type, _)| {
+                    let none = By::Tag(r#type.to_string(), None);
+                    held.iter()
+                        .filter(|values| none.holds(values, cx.linked))
+                        .count()
+                })
+                .collect::<Vec<usize>>()
+        });
+        let mut out = div()
+            .grid()
+            .grid_cols_max_content(2)
+            .flex_1()
+            .min_w_0()
+            .items_start()
+            .gap_x(px(14.))
+            .gap_y(px(6.));
+        for (row, (r#type, _)) in types.iter().enumerate() {
+            let mut under: Vec<&str> = tags
+                .iter()
+                .filter(|(t, ..)| t == r#type)
+                .map(|(_, tag, _)| tag.as_str())
                 .collect();
-            out = out
-                .child(type_fields(cx, r#type, &spelled, row).col_start(1))
-                .child(row_of.col_start(2).children(fields));
-            continue;
-        }
-        let name = tip(
-            cx,
-            div()
-                .ml(px(-6.))
-                .px(px(6.))
-                .py(px(3.))
-                .rounded(px(6.))
-                .text_size(px(12.))
-                .text_color(c(look.soft)),
-            &cx.linked.also(Name::Type(r#type)),
-        )
-        .child(r#type.clone());
-        let pills = offered
-            .into_iter()
-            .enumerate()
-            .map(|(nth, (tag, lit, link, n))| {
-                let also = cx.linked.also(Name::Tag(r#type, tag));
+            let numbered = under.iter().all(|tag| tag.parse::<i64>().is_ok());
+            if numbered {
+                under.sort_by_key(|tag| tag.parse::<i64>().unwrap_or(0));
+            }
+            let mut offered: Vec<(&str, bool, Route, usize)> = under
+                .into_iter()
+                .filter_map(|tag| {
+                    let (lit, link) = lit_pill(r#type, Some(tag));
+                    let n = held(r#type, tag);
+                    (lit || n > 0).then_some((tag, lit, link, n))
+                })
+                .collect();
+            if !numbered {
+                offered.sort_by_key(|offer| std::cmp::Reverse(offer.3));
+            }
+            let (lit_unset, unset_link) = lit_pill(r#type, None);
+            let unset_n = unset[row];
+            if offered.is_empty() && !lit_unset && unset_n == 0 {
+                continue;
+            }
+            let row_of = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .min_h(px(24.));
+            if editing {
+                let fields: Vec<AnyElement> = offered
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(nth, (tag, ..))| tag_fields(cx, r#type, tag, &spelled, row, nth))
+                    .collect();
+                out = out
+                    .child(type_fields(cx, r#type, &spelled, row).col_start(1))
+                    .child(row_of.col_start(2).children(fields));
+                continue;
+            }
+            let name = tip(
+                cx,
+                div()
+                    .ml(px(-6.))
+                    .px(px(6.))
+                    .py(px(3.))
+                    .rounded(px(6.))
+                    .text_size(px(12.))
+                    .text_color(c(look.soft)),
+                &cx.linked.also(Name::Type(r#type)),
+            )
+            .child(r#type.clone());
+            let pills = offered
+                .into_iter()
+                .enumerate()
+                .map(|(nth, (tag, lit, link, n))| {
+                    let also = cx.linked.also(Name::Tag(r#type, tag));
+                    listed_pill(
+                        cx,
+                        id(format_args!("pill-{row}-{nth}")),
+                        tag,
+                        lit,
+                        link,
+                        n,
+                        false,
+                        &also,
+                    )
+                });
+            let unset_pill = (lit_unset || unset_n > 0).then(|| {
                 listed_pill(
                     cx,
-                    id(format_args!("pill-{row}-{nth}")),
-                    tag,
-                    lit,
-                    link,
-                    n,
-                    false,
-                    &also,
+                    id(format_args!("unset-{row}")),
+                    w.not_set,
+                    lit_unset,
+                    unset_link,
+                    unset_n,
+                    true,
+                    &[],
                 )
             });
-        let unset_pill = (lit_unset || unset_n > 0).then(|| {
-            listed_pill(
-                cx,
-                id(format_args!("unset-{row}")),
-                w.not_set,
-                lit_unset,
-                unset_link,
-                unset_n,
-                true,
-                &[],
-            )
-        });
-        out = out
-            .child(div().col_start(1).flex().child(name))
-            .child(row_of.col_start(2).children(pills).children(unset_pill));
-    }
-    let edit = cx
-        .link("edit-tags", to(by.to_vec(), !editing))
-        .flex_none()
-        .pt(px(3.))
-        .text_size(px(12.))
-        .text_color(c(look.soft))
-        .whitespace_nowrap()
-        .hover(|this| this.text_color(c(look.ink)))
-        .child(match editing {
-            true => w.done,
-            false => w.edit_tags,
-        });
-    Some(
+            out = out
+                .child(div().col_start(1).flex().child(name))
+                .child(row_of.col_start(2).children(pills).children(unset_pill));
+        }
+        let edit = cx
+            .link("edit-tags", to(by.to_vec(), !editing))
+            .flex_none()
+            .pt(px(3.))
+            .text_size(px(12.))
+            .text_color(c(look.soft))
+            .whitespace_nowrap()
+            .hover(|this| this.text_color(c(look.ink)))
+            .child(match editing {
+                true => w.done,
+                false => w.edit_tags,
+            });
         div()
             .flex()
             .items_start()
             .gap_x(px(14.))
-            .mt(px(-8.))
-            .mb(px(24.))
             .child(out)
             .child(edit)
-            .into_any_element(),
-    )
+            .into_any_element()
+    });
+    Some(block.mt(px(-8.)).mb(px(24.)).into_any_element())
 }
 
 /// `listed_pill`: a tag over Books opening `link`, `n` books holding it set
@@ -2082,23 +2090,38 @@ pub(super) fn charts(
     window: Option<Window>,
 ) -> Vec<AnyElement> {
     let w = cx.w;
-    let read = breakdown::read(
-        cx.stats,
-        days.as_ref(),
-        |at| cx.stats.books[at].read_seconds(cx.from),
-        |at| values(cx, at),
-    );
-    if read.is_empty() {
+    let figures = cx.held.blocks.kept("charts", || {
+        let read = breakdown::read(
+            cx.stats,
+            days.as_ref(),
+            |at| cx.stats.books[at].read_seconds(cx.from),
+            |at| values(cx, at),
+        );
+        (!read.is_empty()).then(|| {
+            let months = months(cx, days.as_ref());
+            let spans: Vec<RangeInclusive<i64>> =
+                months.iter().map(|(_, span)| span.clone()).collect();
+            Figures {
+                total: read.iter().map(|(_, secs, _)| secs).sum(),
+                figured: breakdown::ranked(&read, cx.linked),
+                languages: breakdown::languages(cx.stats, &read, &every(cx), cx.linked, &spans),
+                months,
+            }
+        })
+    });
+    let Some(Figures {
+        total,
+        figured,
+        months,
+        languages,
+    }) = figures.as_ref()
+    else {
         return Vec::new();
-    }
-    let total: i64 = read.iter().map(|(_, secs, _)| secs).sum();
-    let figured = breakdown::ranked(&read, cx.linked);
-    let months = months(cx, days.as_ref());
-    let spans: Vec<RangeInclusive<i64>> = months.iter().map(|(_, span)| span.clone()).collect();
-    let languages = breakdown::languages(cx.stats, &read, &every(cx), cx.linked, &spans);
+    };
+    let total = *total;
     let count = figured.len() + usize::from(languages.is_some());
     let wide = |at: usize| cx.card_width(at, count);
-    let mut cards: Vec<AnyElement> = Vec::new();
+    let mut cards: Vec<Card> = Vec::new();
     for card in figured
         .iter()
         .filter(|c| !matches!(c.ranks, Ranks::Type(_)))
@@ -2107,46 +2130,54 @@ pub(super) fn charts(
             Ranks::Authors => ("authors", w.authors_head),
             _ => ("publishers", w.publishers_head),
         };
-        let (bars, unset) = drawn(cx, card, window);
-        cards.push(ranked(
-            cx,
-            chart,
-            div().child(style::upper(head)),
-            total,
-            bars,
-            unset,
-            None,
-        ));
+        cards.push(Box::new(move || {
+            let (bars, unset) = drawn(cx, card, window);
+            let head = div().child(style::upper(head));
+            ranked(cx, chart, head, total, bars, unset, None)
+        }));
     }
-    if let Some(card) = &languages {
+    if let Some(card) = languages {
         let width = wide(cards.len());
-        cards.push(languages_chart(cx, card, &months, window, total, width));
+        cards.push(Box::new(move || {
+            languages_chart(cx, card, months, window, total, width)
+        }));
     }
-    for card in &figured {
+    for card in figured {
         let Ranks::Type(r#type) = &card.ranks else {
             continue;
         };
-        let (bars, unset) = drawn(cx, card, window);
-        let note = card
-            .doubled
-            .then(|| w.counts_each.replace("{t}", &date::duration(total, cx.s)));
-        let also: Vec<&str> = card.also.iter().map(String::as_str).collect();
-        let head = headed(cx, r#type, &also);
         let width = wide(cards.len());
-        cards.push(match card.numbers {
-            true => columns(cx, r#type, head, bars, unset, note, width),
-            false => ranked(
-                cx,
-                &format!("type {}", r#type),
-                head,
-                total,
-                bars,
-                unset,
-                note,
-            ),
-        });
+        cards.push(Box::new(move || {
+            let (bars, unset) = drawn(cx, card, window);
+            let note = card
+                .doubled
+                .then(|| w.counts_each.replace("{t}", &date::duration(total, cx.s)));
+            let also: Vec<&str> = card.also.iter().map(String::as_str).collect();
+            let head = headed(cx, r#type, &also);
+            match card.numbers {
+                true => columns(cx, r#type, head, bars, unset, note, width),
+                false => ranked(
+                    cx,
+                    &format!("type {}", r#type),
+                    head,
+                    total,
+                    bars,
+                    unset,
+                    note,
+                ),
+            }
+        }));
     }
-    split(cx, cards)
+    split(cx, "chart", cards)
+}
+
+/// `Figures`: what [`charts`] draws: the time read, the ranked cards, the months and the
+/// languages card.
+struct Figures {
+    total: i64,
+    figured: Vec<breakdown::Ranked>,
+    months: Vec<(String, RangeInclusive<i64>)>,
+    languages: Option<breakdown::Languages>,
 }
 
 /// `drawn`: `card`'s bars and its bar not set as a card draws them, each opening Books

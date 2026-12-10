@@ -154,7 +154,7 @@ fn paper_cover(dirs: &[PathBuf], book: &record::Book) -> Option<PathBuf> {
 }
 
 /// `book` with its cover pointing at the copy [`cover`] finds under `dirs`, a
-/// paper book's at the copy [`paper_cover`] finds, at none where no copy there
+/// paper book's at the copy `paper_cover` finds, at none where no copy there
 /// draws or `cde_key` is empty, and no `thumbnail`.
 pub fn on_this_computer(book: &record::Book, dirs: &[PathBuf]) -> record::Book {
     let cover = match (book.is_paper(), book.cde_key.is_empty()) {

@@ -428,7 +428,7 @@ impl Workspace {
             .collect()
     }
 
-    /// Each of [`KEPT`] standing in the folder.
+    /// `kept`: each of `KEPT` standing in the folder.
     pub fn kept(&self) -> Vec<PathBuf> {
         KEPT.iter()
             .map(|name| self.dir.join(name))
@@ -496,9 +496,8 @@ fn folder_name(serial: &str) -> String {
     }
 }
 
-/// Write `source`'s notes and corrections into its record's file under
-/// [`writing`], merged with the ones the file holds by `Record::take_written`;
-/// every other line stands as the file holds it.
+/// `keep_written` writes `source`'s notes and corrections into its record's file under `writing`,
+/// merged with the ones the file holds by `Record::take_written`, every other line as it stands.
 pub fn keep_written(source: &Source) -> Result<()> {
     let _held = writing();
     let file = Record::file(&source.dir);

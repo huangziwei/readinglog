@@ -1079,7 +1079,7 @@ struct Words {
     field: Entity<Field>,
 }
 
-/// `Shaped`: what [`Words`] lays out before it paints.
+/// `Shaped`: what `Words` lays out before it paints.
 pub struct Shaped {
     lines: Vec<WrappedLine>,
     tops: Vec<Pixels>,

@@ -308,7 +308,7 @@ impl Transport for MtpTransport {
     }
 }
 
-/// [`map_mtp_err`]'s error where another app holds the MTP Kindle, `mtp-rs`'s inside.
+/// `InUse`: `map_mtp_err`'s error where another app holds the MTP Kindle, `mtp-rs`'s inside.
 #[derive(Debug)]
 pub struct InUse(String);
 

@@ -427,6 +427,8 @@ impl Root {
             dragging: false,
             nearest: None,
         };
+        root.held.blocks.scroll = root.scroll.clone();
+        root.held.blocks.window = Some(cx.entity_id());
         root.refresh(cx);
         if opening.polls {
             root.poll(cx);
@@ -484,6 +486,11 @@ impl Root {
     /// `pickable`: Books' tiles as last drawn, by their place in `Stats::books`.
     pub fn pickable(&self) -> &[usize] {
         &self.pickable
+    }
+
+    /// `scroll`: the page column's scroll handle.
+    pub fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
     }
 
     /// `press` runs `act` as a click on an element taking it does.
@@ -734,6 +741,13 @@ impl Render for Root {
             return div().size_full().into_any_element();
         };
         let shown = self.shown();
+        self.held.blocks.frame((
+            self.route.link(),
+            [self.width, self.height],
+            shown
+                .as_ref()
+                .map_or(0, |shown| Arc::as_ptr(shown) as usize),
+        ));
         let page = screen::page(
             shown.as_deref(),
             ws,
@@ -745,7 +759,7 @@ impl Render for Root {
             &self.held,
             cx,
         );
-        {
+        if self.held.blocks.seen.is_none() {
             let used = self.held.used.borrow();
             let kept = |key: &Key| used.contains(key) || matches!(key, Key::Paper(_) | Key::Copy);
             self.held.fields.borrow_mut().retain(|key, _| kept(key));

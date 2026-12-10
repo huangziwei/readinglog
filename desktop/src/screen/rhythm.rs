@@ -12,7 +12,7 @@ use readinglog_native::view::{Shelf, Span, Window, alltime, covered, rhythm};
 use super::chart::{self, Weeks};
 use super::plot::Plot;
 use super::style::{self, SEMIBOLD, c};
-use super::{Ctx, Route, in_year, tile};
+use super::{Card, Ctx, Route, in_year, tile};
 
 /// `head`: the span picker: All Time, Year, Month and Week as the Kindle orders them, each a link
 /// onto that span around `day`, `on` lit.
@@ -94,38 +94,43 @@ pub(super) fn arrow(
 /// was read over it.
 pub(super) fn span(cx: &Ctx, span: Span, day: i64) -> AnyElement {
     let days = span.days(day, cx.week);
-    let grid = match span {
-        Span::Week => chart::week(
-            cx.stats,
-            *days.start(),
-            cx.today,
-            &cx.look,
-            cx.s,
-            cx.width,
-            &Route::Day,
-            &cx.tag,
-        ),
-        Span::Month => chart::month(
-            cx.stats,
-            *days.start(),
-            cx.week,
-            cx.today,
-            &cx.look,
-            cx.s,
-            cx.tones,
-            cx.width,
-            &Route::Day,
-            &cx.tag,
-        ),
-        _ => year_strip(cx, day, cx.width, true),
-    };
+    let grid = cx.block(("grid", 0), || {
+        let grid = match span {
+            Span::Week => chart::week(
+                cx.stats,
+                *days.start(),
+                cx.today,
+                &cx.look,
+                cx.s,
+                cx.width,
+                &Route::Day,
+                &cx.tag,
+            ),
+            Span::Month => chart::month(
+                cx.stats,
+                *days.start(),
+                cx.week,
+                cx.today,
+                &cx.look,
+                cx.s,
+                cx.tones,
+                cx.width,
+                &Route::Day,
+                &cx.tag,
+            ),
+            _ => year_strip(cx, day, cx.width, true),
+        };
+        style::card(&cx.look)
+            .child(grid.draw("grid", cx.ui))
+            .into_any_element()
+    });
     let charted = matches!(span, Span::Year | Span::Month)
         .then(|| super::metadata::charts(cx, Some(days.clone()), Some(Window { span, day })));
     div()
         .child(head(cx, Some(span), day))
         .child(nav(cx, span, day))
         .child(lede(cx, span, day))
-        .child(style::card(&cx.look).child(grid.draw("grid", cx.ui)))
+        .child(grid)
         .child(what_was_read(cx, days))
         .children(charted.into_iter().flatten())
         .into_any_element()
@@ -215,13 +220,13 @@ fn what_was_read(cx: &Ctx, days: std::ops::RangeInclusive<i64>) -> Div {
         true => style::lede(&cx.look)
             .child(s.nothing_read)
             .into_any_element(),
-        false => cx
-            .grid()
-            .children(
-                read.iter()
-                    .map(|(at, _)| tile::tile(cx, *at, Some(days.clone()), false)),
-            )
-            .into_any_element(),
+        false => {
+            let books: Vec<usize> = read.iter().map(|(at, _)| *at).collect();
+            cx.covers("row", &books, |at| {
+                tile::tile(cx, at, Some(days.clone()), false)
+            })
+            .into_any_element()
+        }
     };
     style::section()
         .child(head)
@@ -234,94 +239,100 @@ fn what_was_read(cx: &Ctx, days: std::ops::RangeInclusive<i64>) -> Div {
 pub(super) fn all_time(cx: &Ctx, years: &[i64]) -> AnyElement {
     let s = cx.s;
     let look = &cx.look;
-    let mut strips = style::card(look).flex().flex_col().gap(px(14.));
-    for (n, year) in years.iter().enumerate() {
-        let day = in_year(cx.today, *year);
-        let read = cx.stats.span_seconds(Span::Year.days(day, cx.week));
-        let named = cx
-            .link(
-                SharedString::from(format!("year-{year}")),
-                Route::Span(Span::Year, day),
-            )
-            .w(px(96.))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .child(
-                style::serif(div(), &cx.tag)
-                    .text_size(px(18.))
-                    .font_weight(SEMIBOLD)
-                    .child(year.to_string()),
-            )
-            .child(
+    let strips = cx.block(("strips", 0), || {
+        let mut strips = style::card(look).flex().flex_col().gap(px(14.));
+        for (n, year) in years.iter().enumerate() {
+            let day = in_year(cx.today, *year);
+            let read = cx.stats.span_seconds(Span::Year.days(day, cx.week));
+            let named = cx
+                .link(
+                    SharedString::from(format!("year-{year}")),
+                    Route::Span(Span::Year, day),
+                )
+                .w(px(96.))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(
+                    style::serif(div(), &cx.tag)
+                        .text_size(px(18.))
+                        .font_weight(SEMIBOLD)
+                        .child(year.to_string()),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(c(look.soft))
+                        .child(date::duration_coarse(read, s)),
+                );
+            let strip = year_strip(cx, day, cx.width - 110.0, n == 0);
+            strips = strips.child(
                 div()
-                    .text_size(px(12.))
-                    .text_color(c(look.soft))
-                    .child(date::duration_coarse(read, s)),
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(named)
+                    .child(strip.draw(SharedString::from(format!("strip-{year}")), cx.ui)),
             );
-        let strip = year_strip(cx, day, cx.width - 110.0, n == 0);
-        strips = strips.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .child(named)
-                .child(strip.draw(SharedString::from(format!("strip-{year}")), cx.ui)),
-        );
-    }
-    let opens: [Option<Route>; 12] = {
-        let finished = cx.stats.finished_in(i64::MIN..=i64::MAX).next().is_some();
-        let best = cx.stats.busiest_day(i64::MIN..=i64::MAX);
-        let longest = cx.stats.longest_sitting();
-        let mut opens: [Option<Route>; 12] = Default::default();
-        opens[4] = finished.then(|| Route::shelf(Shelf::Finished, None));
-        opens[9] = best
-            .filter(|(_, secs)| *secs > 0)
-            .map(|(day, _)| Route::Day(day));
-        opens[10] = longest
-            .filter(|(_, secs)| *secs > 0)
-            .map(|(day, _)| Route::Day(day));
-        opens
-    };
-    let columns = cx.columns(cx.width, 120.0, 10.0);
-    let mut board = style::card(look)
-        .px(px(20.))
-        .py(px(16.))
-        .grid()
-        .grid_cols(columns)
-        .gap_x(px(10.))
-        .gap_y(px(14.));
-    let figures = alltime::board(cx.stats, cx.today, cx.week, s);
-    for (nth, ((value, name), opens)) in figures.iter().zip(opens).enumerate() {
-        if value == book_view::DASH {
-            continue;
         }
-        let dd = div()
-            .text_size(px(16.))
-            .font_weight(SEMIBOLD)
-            .child(value.clone());
-        let dt = div()
-            .text_size(px(11.))
-            .text_color(c(look.soft))
-            .child(name.to_string());
-        board = board.child(match opens {
-            Some(to) => cx
-                .link(SharedString::from(format!("board-{nth}")), to)
-                .flex()
-                .flex_col()
-                .items_start()
-                .rounded(px(6.))
-                .child(dd.border_b_1().border_color(c(look.rule)))
-                .child(dt)
-                .into_any_element(),
-            None => div()
-                .flex()
-                .flex_col()
-                .child(dd)
-                .child(dt)
-                .into_any_element(),
-        });
-    }
+        strips.into_any_element()
+    });
+    let board = cx.block(("board", 0), || {
+        let opens: [Option<Route>; 12] = {
+            let finished = cx.stats.finished_in(i64::MIN..=i64::MAX).next().is_some();
+            let best = cx.stats.busiest_day(i64::MIN..=i64::MAX);
+            let longest = cx.stats.longest_sitting();
+            let mut opens: [Option<Route>; 12] = Default::default();
+            opens[4] = finished.then(|| Route::shelf(Shelf::Finished, None));
+            opens[9] = best
+                .filter(|(_, secs)| *secs > 0)
+                .map(|(day, _)| Route::Day(day));
+            opens[10] = longest
+                .filter(|(_, secs)| *secs > 0)
+                .map(|(day, _)| Route::Day(day));
+            opens
+        };
+        let columns = cx.columns(cx.width, 120.0, 10.0);
+        let mut board = style::card(look)
+            .px(px(20.))
+            .py(px(16.))
+            .grid()
+            .grid_cols(columns)
+            .gap_x(px(10.))
+            .gap_y(px(14.));
+        let figures = alltime::board(cx.stats, cx.today, cx.week, s);
+        for (nth, ((value, name), opens)) in figures.iter().zip(opens).enumerate() {
+            if value == book_view::DASH {
+                continue;
+            }
+            let dd = div()
+                .text_size(px(16.))
+                .font_weight(SEMIBOLD)
+                .child(value.clone());
+            let dt = div()
+                .text_size(px(11.))
+                .text_color(c(look.soft))
+                .child(name.to_string());
+            board = board.child(match opens {
+                Some(to) => cx
+                    .link(SharedString::from(format!("board-{nth}")), to)
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .rounded(px(6.))
+                    .child(dd.border_b_1().border_color(c(look.rule)))
+                    .child(dt)
+                    .into_any_element(),
+                None => div()
+                    .flex()
+                    .flex_col()
+                    .child(dd)
+                    .child(dt)
+                    .into_any_element(),
+            });
+        }
+        board.into_any_element()
+    });
     div()
         .child(head(cx, Some(Span::AllTime), cx.today))
         .child(spannav().child(named(cx, s.all_time)))
@@ -329,7 +340,7 @@ pub(super) fn all_time(cx: &Ctx, years: &[i64]) -> AnyElement {
         .child(strips)
         .children(trends(cx))
         .children(super::metadata::charts(cx, None, None))
-        .child(style::section().child(board))
+        .child(board.mt(px(30.)))
         .into_any_element()
 }
 
@@ -353,57 +364,73 @@ fn trends(cx: &Ctx) -> Vec<AnyElement> {
     let lengths: Vec<String> = (0..sittings.values.len())
         .map(|at| alltime::sitting_name(at, first, floor, s))
         .collect();
-    let panels = vec![
-        (
+    let cards = vec![
+        trend(
+            cx,
+            0,
             s.an_average_day,
             chart::stated(&day, &hours, date::duration(day.each, s), s),
-            chart::fold(&day, &hours, 3, s, &cx.look, width, &cx.tag),
+            || chart::fold(&day, &hours, 3, s, &cx.look, width, &cx.tag),
         ),
-        (
+        trend(
+            cx,
+            1,
             s.an_average_week,
             chart::stated(&week, &weekdays, date::duration(week.each, s), s),
-            chart::fold(&week, &weekdays, 1, s, &cx.look, width, &cx.tag),
+            || chart::fold(&week, &weekdays, 1, s, &cx.look, width, &cx.tag),
         ),
-        (
+        trend(
+            cx,
+            2,
             s.by_month,
             chart::stated(&month, &months, date::duration(month.each, s), s),
-            chart::fold(&month, &months, 1, s, &cx.look, width, &cx.tag),
+            || chart::fold(&month, &months, 1, s, &cx.look, width, &cx.tag),
         ),
-        (
+        trend(
+            cx,
+            3,
             s.sitting_lengths,
             chart::stated(&sittings, &lengths, format!("{total} {}", s.in_all), s),
-            chart::columns(
-                &sittings.values,
-                &lengths,
-                6,
-                sittings.busiest,
-                &|n| match n {
-                    0 => Vec::new(),
-                    n => vec![n.to_string()],
-                },
-                &|at| format!("{} · {}", lengths[at], sittings.values[at]),
-                &|_| None,
-                &cx.look,
-                width,
-                120.0,
-                &cx.tag,
-            ),
+            || {
+                chart::columns(
+                    &sittings.values,
+                    &lengths,
+                    6,
+                    sittings.busiest,
+                    &|n| match n {
+                        0 => Vec::new(),
+                        n => vec![n.to_string()],
+                    },
+                    &|at| format!("{} · {}", lengths[at], sittings.values[at]),
+                    &|_| None,
+                    &cx.look,
+                    width,
+                    120.0,
+                    &cx.tag,
+                )
+            },
         ),
     ];
-    let cards: Vec<AnyElement> = panels
-        .into_iter()
-        .enumerate()
-        .map(|(nth, (name, said, plot))| {
-            div()
-                .flex()
-                .flex_col()
-                .child(style::section_head(&cx.look, name, Some(said)))
-                .child(
-                    style::card(&cx.look)
-                        .child(plot.draw(SharedString::from(format!("trend-{nth}")), cx.ui)),
-                )
-                .into_any_element()
-        })
-        .collect();
-    super::split(cx, cards)
+    super::split(cx, "trend", cards)
+}
+
+/// `trend`: the trend card `nth`: `name` and `said` over the chart `plot` draws.
+fn trend<'a>(
+    cx: &'a Ctx,
+    nth: usize,
+    name: &'static str,
+    said: String,
+    plot: impl FnOnce() -> Plot + 'a,
+) -> Card<'a> {
+    Box::new(move || {
+        div()
+            .flex()
+            .flex_col()
+            .child(style::section_head(&cx.look, name, Some(said)))
+            .child(
+                style::card(&cx.look)
+                    .child(plot().draw(SharedString::from(format!("trend-{nth}")), cx.ui)),
+            )
+            .into_any_element()
+    })
 }

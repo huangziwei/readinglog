@@ -168,9 +168,8 @@ pub(super) fn page(
     let under = sheet.is_some();
     cx.drawn.borrow_mut().pickable = drawn.clone();
     let grid = cx
-        .grid()
+        .covers("row", &drawn, |at| tile::tile(cx, at, None, true))
         .relative()
-        .children(drawn.iter().map(|at| tile::tile(cx, *at, None, true)))
         .when(under, |this| {
             this.opacity(0.3)
                 .child(div().id("under").absolute().inset_0().occlude())

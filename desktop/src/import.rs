@@ -1,6 +1,6 @@
-//! [`kindle`] and [`backup`] keep what they read under the `backups/` of its Kindle's cut serial,
+//! [`kindle`] and [`backup()`] keep what they read under the `backups/` of its Kindle's cut serial,
 //! the record the latest whole but both copies' written rows, `keep_latest` leaving one; [`folder`]
-//! and [`backup`] naming no Kindle fold by `backup::restore`; [`Elsewhere`] keeps a Kindle out.
+//! and [`backup()`] naming no Kindle fold by `backup::restore`; [`Elsewhere`] keeps a Kindle out.
 //! [`kindle`] also leaves a Kindle on the build the app carries.
 
 use std::path::{Path, PathBuf};
@@ -132,7 +132,7 @@ pub fn backup(ws: &Workspace, from: &Path) -> Result<Imported> {
 static SYNCING: Mutex<()> = Mutex::new(());
 
 /// `kindle` syncs the Kindle `device` names over one session, after any sync running: its record
-/// and covers imported under its cut serial, then [`put_back`] writing the workspace copy's rows
+/// and covers imported under its cut serial, then `put_back` writing the workspace copy's rows
 /// onto it, then `carried`, the build the app carries, written onto it by [`kindle_build::put`],
 /// `phase` told as each of the last two starts. Writing the build comes after the data, and a
 /// failure there is answered in [`Synced::build`], the data standing.

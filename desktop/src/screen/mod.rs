@@ -60,8 +60,7 @@ pub struct Page {
     /// `lang`: `Lang::language_tag` of the language set, whose stacks the window's text takes.
     pub lang: String,
     pub look: Look,
-    /// `arrows`: the routes the page's arrows step back and on to, which `ArrowLeft` and
-    /// `ArrowRight` take.
+    /// `arrows`: the routes the page's arrows and the `left` and `right` keys step back and on to.
     pub arrows: (Option<Route>, Option<Route>),
     /// `pickable`: the books of Books' grid, by their place in `Stats::books`, in the order drawn.
     pub pickable: Vec<usize>,
@@ -356,7 +355,7 @@ impl Route {
         }
     }
 
-    /// `asking`: the route with its search set to `query`.
+    /// `asking`: the route with its search set to `asked`.
     pub fn asking(&self, asked: &str) -> Route {
         let mut out = self.clone();
         if let Route::Books { query, .. }
@@ -643,7 +642,7 @@ pub use act::{Act, Held, Ui};
 pub mod act;
 
 /// `page`: `route` drawn `width` wide in a window `height` tall off `shown`, the sidebar beside
-/// it. `kindle` is the cut serial of the Kindle plugged in, drawn as [`kindle_card`]; `ui` answers
+/// it. `kindle` is the cut serial of the Kindle plugged in, drawn as `kindle_card`; `ui` answers
 /// each click and hover, and `held` names what the window holds open.
 #[allow(clippy::too_many_arguments)]
 pub fn page(
@@ -899,6 +898,27 @@ impl Ctx<'_> {
         )
     }
 
+    /// `block`: the block `key` names, `build`'s element or a spacer the height
+    /// [`act::Blocks::spacer`] gives, each noted as laid out, the block taking the margins over and
+    /// under it and `build`'s element setting none.
+    fn block(&self, key: act::Block, build: impl FnOnce() -> AnyElement) -> Div {
+        let blocks = &self.held.blocks;
+        let spacer = blocks.spacer(key);
+        let noted = canvas(blocks.noting(key, spacer.is_some()), |_, _, _, _| {})
+            .absolute()
+            .inset_0();
+        let out = div().relative().child(noted);
+        if let Some(height) = spacer {
+            return out.h(px(height));
+        }
+        let drawn = self.held.used.borrow().len();
+        let built = build();
+        let used = self.held.used.borrow();
+        let holds = (self.held.focused.as_ref()).is_some_and(|key| used[drawn..].contains(key));
+        blocks.built(key, holds);
+        out.child(built)
+    }
+
     /// `half`: the chart width of each of two cards sharing a row ([`split`]): [`Ctx::width`] and a
     /// card's 20 px padding either side, less the 24 px between the two, halved, less the padding.
     fn half(&self) -> f32 {
@@ -1042,25 +1062,38 @@ impl Ctx<'_> {
             .into_any_element()
     }
 
-    /// `columns`: how many columns `least` wide at the least and `gap` apart `room` holds, as
-    /// `repeat(auto-fill, minmax(least, 1fr))` counts them; one at the least.
+    /// `columns`: how many columns `least` wide at the least and `gap` apart `room` holds, one at
+    /// the least.
     fn columns(&self, room: f32, least: f32, gap: f32) -> u16 {
         (((room + gap) / (least + gap)).floor() as u16).max(1)
     }
 
-    /// `grid`: the cover grid: as many columns 132 px wide at the least as the page's
-    /// width holds, 30 px by 24 px apart.
-    fn grid(&self) -> Div {
-        div()
-            .grid()
-            .grid_cols(self.columns(self.width + 40.0, 132.0, 24.0))
-            .gap_x(px(24.))
-            .gap_y(px(30.))
+    /// `covers`: the cover grid of `books`, each as `tile` draws it: as many columns 132 px wide
+    /// at the least as the page's width holds, 24 px apart, each row a [`Ctx::block`] `kind`
+    /// names by its place, 30 px under the row before.
+    fn covers(
+        &self,
+        kind: &'static str,
+        books: &[usize],
+        tile: impl Fn(usize) -> AnyElement,
+    ) -> Div {
+        let columns = self.columns(self.width + 40.0, 132.0, 24.0);
+        let rows = books.chunks(usize::from(columns)).enumerate();
+        div().children(rows.map(|(nth, row)| {
+            self.block((kind, nth), || {
+                div()
+                    .grid()
+                    .grid_cols(columns)
+                    .gap_x(px(24.))
+                    .children(row.iter().map(|at| tile(*at)))
+                    .into_any_element()
+            })
+            .when(nth > 0, |this| this.mt(px(30.)))
+        }))
     }
 
-    /// `search`: the route's search, holding `query` while it lacks the keys and
-    /// `hint` while empty, the clear button WebKit sets in a search field standing while it holds
-    /// words; `small` sets it as a heading's.
+    /// `search`: the route's search, holding `query` while it lacks the keys and `hint` while
+    /// empty, a clear button standing while it holds words; `small` sets it as a heading's.
     fn search(&self, query: &str, hint: &str, small: bool) -> Div {
         let look = &self.look;
         let (size, pad) = if small { SMALL_SEARCH } else { SEARCH };
@@ -1129,24 +1162,24 @@ impl Ctx<'_> {
 const SEARCH: (f32, f32) = (13., 6.);
 const SMALL_SEARCH: (f32, f32) = (12., 4.);
 
-/// `split`: `cards` [`Ctx::per_row`] to a row, each row a section, each card an equal
-/// share of it, 24 px apart.
-fn split(cx: &Ctx, cards: Vec<AnyElement>) -> Vec<AnyElement> {
+/// `Card`: what draws one card of the rows [`split`] lays out.
+type Card<'a> = Box<dyn FnOnce() -> AnyElement + 'a>;
+
+/// `split`: `cards` [`Ctx::per_row`] to a row, each card an equal share of it, 24 px apart, each
+/// row a [`Ctx::block`] `kind` names by its place, 30 px under what is over it.
+fn split(cx: &Ctx, kind: &'static str, cards: Vec<Card<'_>>) -> Vec<AnyElement> {
     let per_row = cx.per_row();
     let mut out = Vec::new();
     let mut cards = cards.into_iter().peekable();
     while cards.peek().is_some() {
-        let row = cards
-            .by_ref()
-            .take(per_row)
-            .map(|card| div().flex_1().min_w_0().child(card));
-        out.push(
-            style::section()
-                .flex()
-                .gap(px(24.))
-                .children(row)
-                .into_any_element(),
-        );
+        let row: Vec<Card> = cards.by_ref().take(per_row).collect();
+        let block = cx.block((kind, out.len()), || {
+            let row = row
+                .into_iter()
+                .map(|card| div().flex_1().min_w_0().child(card()));
+            div().flex().gap(px(24.)).children(row).into_any_element()
+        });
+        out.push(block.mt(px(30.)).into_any_element());
     }
     out
 }

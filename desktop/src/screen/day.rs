@@ -263,7 +263,10 @@ fn highlights(cx: &Ctx, day: i64) -> Option<Div> {
         Vec::new(),
     ));
     for (nth, held) in rows.chunk_by(|a, b| a.book == b.book).enumerate() {
-        out = out.child(super::journal::run(cx, held, "", Some(day..=day), nth == 0));
+        let block = cx.block(("run", nth), || {
+            super::journal::run(cx, held, "", Some(day..=day))
+        });
+        out = out.child(block.when(nth > 0, |this| this.mt(px(30.))));
     }
     Some(out)
 }

@@ -2,14 +2,15 @@
 //! is for; [`Ui`], how an element takes an act, states a tip and tells what its field said;
 //! [`Held`], what the window holds open as a page is drawn.
 
-use std::cell::RefCell;
+use std::any::Any;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ClickEvent, Entity, InteractiveElement, MouseButton, MouseMoveEvent, Pixels,
-    Point, SharedString, StatefulInteractiveElement, Styled, Window,
+    App, Bounds, ClickEvent, Entity, EntityId, InteractiveElement, MouseButton, MouseMoveEvent,
+    Pixels, Point, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 
 use super::Route;
@@ -115,8 +116,7 @@ pub enum Act {
     Bulk,
     /// `BulkBack`: the bulk editor's field giving each book its own words back, or not.
     BulkBack(&'static str),
-    /// `DropTag`: the bulk editor's tag at its place in `Sheet::tags` struck through, or put back,
-    /// or a new one taken away.
+    /// `DropTag`: the tag at its place in `Sheet::tags` struck or put back, or dropped where `new`.
     DropTag(usize),
     /// `SaveTag`: the tag the bulk editor's adding fields hold put in its list.
     SaveTag,
@@ -126,8 +126,7 @@ pub enum Act {
     Suggest(Vec<(Named, Patch)>),
     /// `Option`: the option `name` of the pick list under the field `Key` taken into it.
     Option(Key, String),
-    /// `Tile`: the tile of the book at `at` on Books, clicked with Command or Control, or with
-    /// Shift where `range`; a plain click goes to its book.
+    /// `Tile`: the tile of the book at `at` clicked with Command, Control or Shift (`range`).
     Tile { at: usize, range: bool },
     /// `NoKindle`: why a paper book cannot be added, flashed.
     NoKindle(String),
@@ -141,7 +140,7 @@ pub enum Act {
     PickCover,
     /// `UnpickCover`: the add form's cover taken off.
     UnpickCover,
-    /// `RemovePaperCover`: the paper book shown with no cover, its editor setting it so on Save.
+    /// `RemovePaperCover`: the paper book shown with no cover, its editor taking it off on Save.
     RemovePaperCover,
     /// `LogSitting`: the sitting the logging fields state logged on the paper book `added`.
     LogSitting { kindle: String, added: String },
@@ -262,8 +261,7 @@ impl Key {
         )
     }
 
-    /// `same`: whether `other` names this field, the words of each folded to lower case, as a
-    /// field's `data-key` is matched.
+    /// `same`: whether `other` names this field, the words of each folded to lower case.
     pub fn same(&self, other: &Key) -> bool {
         let fold = |key: &Key| format!("{key:?}").to_lowercase();
         fold(self) == fold(other)
@@ -373,8 +371,7 @@ pub struct Held {
     pub cover: Option<Cover>,
     pub staged: Option<Cover>,
     pub off: bool,
-    /// `lit`: the cover a drag over the window stands on, `false` the add form's well and `true`
-    /// a paper book's hero.
+    /// `lit`: the cover a drag is over: `false` the add form's well, `true` a paper book's hero.
     pub lit: Option<bool>,
     /// `focused`: the field holding the keys as the page is drawn.
     pub focused: Option<Key>,
@@ -386,11 +383,123 @@ pub struct Held {
     pub was: RefCell<HashMap<Key, String>>,
     /// `shut`: the field whose pick list an option taken shuts until its words change.
     pub shut: Option<Key>,
-    /// `slim`: on a book page scrolled past its hero, the part in view, the slim bar standing;
-    /// empty where no part is.
+    /// `slim`: the part in view of a book page scrolled past its hero, the slim bar standing.
     pub slim: Option<&'static str>,
     /// `marks`: the bounds each tracked part of the page was laid out at, by its name.
     pub marks: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
+    /// `blocks`: the blocks a long page is drawn in, as last laid out.
+    pub blocks: Blocks,
+}
+
+/// `Block`: a block of a page, by its kind and its place among the blocks of that kind.
+pub type Block = (&'static str, usize);
+
+/// `Blocks`: the blocks a long page is drawn in, each built while it stands near the part of the
+/// page column in view, a spacer its height while it stands further.
+#[derive(Default)]
+pub struct Blocks {
+    /// `laid`: each block's top in the page column and its height, as last laid out.
+    pub laid: Rc<RefCell<HashMap<Block, (f32, f32)>>>,
+    /// `seen`: the stretch of the column in view as the frame is drawn; `None` builds every block.
+    pub seen: Option<(f32, f32)>,
+    /// `scroll`: the page column's scroll handle, a block's top reckoned from its content's top.
+    pub scroll: ScrollHandle,
+    /// `window`: the view drawing the page, drawn again where a spacer is laid out in view.
+    pub window: Option<EntityId>,
+    /// `made`: what [`Blocks::kept`] keeps, by its name.
+    made: RefCell<HashMap<&'static str, Rc<dyn Any>>>,
+    /// `holding`: the block whose last build drew the field holding the keys, never a spacer.
+    holding: Cell<Option<Block>>,
+    /// `page` and `at`: the page the frame before drew, by its link, the column's width and the
+    /// window's height and its record's address, and the column's scroll offset then.
+    page: Option<(String, [f32; 2], usize)>,
+    at: f32,
+}
+
+impl Blocks {
+    /// `kept`: what `make` reckons, made once for the frames that scroll the page and kept under
+    /// `name` while they last.
+    pub fn kept<T: 'static>(&self, name: &'static str, make: impl FnOnce() -> T) -> Rc<T> {
+        let held = self.made.borrow().get(name).cloned();
+        if let Some(held) = held.and_then(|held| held.downcast::<T>().ok()) {
+            return held;
+        }
+        let made = Rc::new(make());
+        self.made.borrow_mut().insert(name, made.clone());
+        made
+    }
+
+    /// `spacer`: the height `block` was last laid out at, where it stood further than half the
+    /// column's height from the stretch in view; `None` builds it, as it does the block holding
+    /// the keys.
+    pub fn spacer(&self, block: Block) -> Option<f32> {
+        if self.holding.get() == Some(block) {
+            return None;
+        }
+        let (from, to) = self.seen?;
+        let (top, height) = *self.laid.borrow().get(&block)?;
+        let reach = (to - from) / 2.;
+        (top + height < from - reach || top > to + reach).then_some(height)
+    }
+
+    /// `built` notes whether `block`, built, drew the field holding the keys.
+    pub fn built(&self, block: Block, holds: bool) {
+        if holds {
+            self.holding.set(Some(block));
+        } else if self.holding.get() == Some(block) {
+            self.holding.set(None);
+        }
+    }
+
+    /// `noting`: what notes `block`, a spacer where `spacer`, in [`Blocks::laid`] as laid out over
+    /// the bounds it is given: the height noted kept while [`Blocks::seen`] is set and the two
+    /// differ by a device pixel or less, the page drawn again where a spacer stands in view.
+    pub fn noting(
+        &self,
+        block: Block,
+        spacer: bool,
+    ) -> impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static {
+        let (laid, scroll, seen, view) = (
+            self.laid.clone(),
+            self.scroll.clone(),
+            self.seen,
+            self.window,
+        );
+        move |bounds, window, cx| {
+            let origin = scroll.bounds().top() + scroll.offset().y;
+            let top = f32::from(bounds.top() - origin);
+            let height = f32::from(bounds.size.height);
+            let pixel = 1. / window.scale_factor();
+            let mut laid = laid.borrow_mut();
+            let kept = laid
+                .get(&block)
+                .map(|(_, was)| *was)
+                .filter(|was| seen.is_some() && (was - height).abs() <= pixel);
+            laid.insert(block, (top, kept.unwrap_or(height)));
+            let shown = seen.is_some_and(|(from, to)| top + height > from && top < to);
+            if let (true, true, Some(view)) = (spacer, shown, view) {
+                cx.defer(move |cx| cx.notify(view));
+            }
+        }
+    }
+
+    /// `frame` sets [`Blocks::seen`] for a frame of `page`: where the frame before drew `page` and
+    /// the column has scrolled since, the column in view; else `None`, every block's place laid
+    /// afresh and nothing kept.
+    pub fn frame(&mut self, page: (String, [f32; 2], usize)) {
+        let at = f32::from(self.scroll.offset().y);
+        let scrolled = self.page.as_ref() == Some(&page) && self.at != at;
+        self.seen = scrolled.then(|| {
+            let gone = (-at).clamp(0., f32::from(self.scroll.max_offset().y));
+            (gone, gone + f32::from(self.scroll.bounds().size.height))
+        });
+        if !scrolled {
+            self.laid.borrow_mut().clear();
+            self.made.borrow_mut().clear();
+        }
+        self.page = Some(page);
+        self.at = at;
+    }
 }
 
 impl Held {
@@ -498,7 +607,7 @@ impl Ui {
     }
 
     /// `held`: `el` taking `act` as the mouse goes down on it, the field holding the keys keeping
-    /// them, as a button whose `mousedown` is prevented does.
+    /// them.
     pub fn held<E: InteractiveElement + Styled>(&self, el: E, act: Act) -> E {
         let asked = self.asked.clone();
         el.cursor_pointer()
@@ -508,14 +617,14 @@ impl Ui {
             })
     }
 
-    /// `kept`: `el` leaving the keys with the field holding them as the mouse goes down on it,
-    /// a click on it still taking its act.
+    /// `kept`: `el` leaving the keys with the field holding them as the mouse goes down on it, a
+    /// click on it taking its act.
     pub fn kept<E: InteractiveElement>(&self, el: E) -> E {
         el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }
 
-    /// `tipped`: `el` stating `tip` beside the pointer while it is over it, as `[data-tip]` does:
-    /// the innermost tipped element under the pointer stating its own.
+    /// `tipped`: `el` stating `tip` beside the pointer while it is over it, the innermost tipped
+    /// element under the pointer stating its own.
     pub fn tipped<E: InteractiveElement>(&self, el: E, tip: impl Into<SharedString>) -> E {
         let said: SharedString = tip.into();
         let tell = self.tip.clone();

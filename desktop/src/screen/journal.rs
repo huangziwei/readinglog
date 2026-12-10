@@ -88,21 +88,23 @@ pub(super) fn page(cx: &Ctx, mode: Mode, way: Way, query: &str) -> AnyElement {
         .child(style::lede(look).mb_0().child(said))
         .child(chips);
     let mut out = out.child(bar);
-    for held in rows.chunk_by(|a, b| a.book == b.book) {
-        out = out.child(run(cx, held, query, None, false));
+    for (nth, held) in rows.chunk_by(|a, b| a.book == b.book).enumerate() {
+        out = out.child(
+            cx.block(("run", nth), || run(cx, held, query, None))
+                .mt(px(30.)),
+        );
     }
     out.into_any_element()
 }
 
-/// One book's `rows` beside its [`tile::tile`] over `over`, each as
+/// `run`: one book's `rows` beside its [`tile::tile`] over `over`, each as
 /// [`book::highlight`] sets it with `needle` washed; `over` `None` adds the
-/// day the book was last read. `first` sets it straight under its heading.
+/// day the book was last read.
 pub(super) fn run(
     cx: &Ctx,
     rows: &[Across<'_>],
     needle: &str,
     over: Option<RangeInclusive<i64>>,
-    first: bool,
 ) -> AnyElement {
     let at = rows[0].book;
     let book = &cx.stats.books[at];
@@ -134,7 +136,6 @@ pub(super) fn run(
     div()
         .flex()
         .gap(px(28.))
-        .mt(px(if first { 0. } else { 30. }))
         .child(Sticky::new(aside, px(22.)).flex_none().w(px(150.)))
         .child(highlights)
         .into_any_element()

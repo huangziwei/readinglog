@@ -1,5 +1,5 @@
 //! [`link`] and [`separate`] write [`Link`]s, `l` rows, into every record of a workspace,
-//! [`renamed`] and [`refiled`] carry them over a rename, and [`of`] reads a workspace's;
+//! `renamed` and `refiled` carry them over a rename, and [`of`] reads a workspace's;
 //! [`Link`] and [`Links`] are native's.
 
 use std::path::Path;

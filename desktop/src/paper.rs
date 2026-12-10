@@ -100,7 +100,7 @@ const COVER_BOX: (u32, u32) = (400, 600);
 const COVER_QUALITY: u8 = 88;
 
 /// `fitted`: the picture at `path`, a JPEG, PNG, WebP, GIF or BMP told by its bytes, as a cover is
-/// kept: turned as its EXIF says, fitted within [`COVER_BOX`] and never sampled up, laid on white,
+/// kept: turned as its EXIF says, fitted within `COVER_BOX` and never sampled up, laid on white,
 /// a baseline JPEG with no metadata; [`NotAPicture`] where it decodes as none of them.
 pub fn fitted(path: &Path) -> Result<Vec<u8>> {
     use image::ImageDecoder as _;

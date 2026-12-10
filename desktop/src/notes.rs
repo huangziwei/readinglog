@@ -1,6 +1,6 @@
-//! [`write`] … [`remove`] hold notes written on the desktop, each a Markdown document, as `w` rows
-//! of the record of the Kindle whose book they are on; [`take_file`] and [`take_markdown`] read a
-//! workspace's `notes.toml` and `posts/` into those rows.
+//! [`write()`] … [`remove`] hold notes written on the desktop, each a Markdown document, as `w`
+//! rows of the record of the Kindle whose book they are on; [`take_file`] and [`take_markdown`]
+//! read a workspace's `notes.toml` and `posts/` into those rows.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

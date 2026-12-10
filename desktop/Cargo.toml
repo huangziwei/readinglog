@@ -40,6 +40,8 @@ bytes = "1"
 nusb = "=0.2.3"
 # `unicode-segmentation`: a field's caret stepping over graphemes and words.
 unicode-segmentation = "1"
+# `mimalloc`: the allocator every allocation of the app goes through, each frame's included.
+mimalloc = "0.1"
 
 [dev-dependencies]
 # `virtual-device`: an MTP Kindle backed by a folder, which the tests sync over.

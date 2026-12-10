@@ -57,7 +57,7 @@ pub(super) fn page(
     look: &Look,
     tag: &str,
     ui: &Ui,
-    _held: &Held,
+    held: &Held,
 ) -> AnyElement {
     let offered = workspace::offered(ws.config.lang());
     let set = |key: &str| -> String {
@@ -72,15 +72,18 @@ pub(super) fn page(
             _ => String::new(),
         }
     };
-    let summary = shown.map(|shown| {
-        let mut summary = Summary::of(&shown.record, &shown.stats, &ws.dir, false);
-        for kindle in ws.kindles() {
-            summary.backups += backup::list(&kindle).len();
-            summary.backup_bytes += backup::sizes(&kindle).1;
-        }
-        summary
+    let summary = held.blocks.kept("settings-summary", || {
+        shown.map(|shown| {
+            let mut summary = Summary::of(&shown.record, &shown.stats, &ws.dir, false);
+            for kindle in ws.kindles() {
+                summary.backups += backup::list(&kindle).len();
+                summary.backup_bytes += backup::sizes(&kindle).1;
+            }
+            summary
+        })
     });
     let recorded = summary
+        .as_ref()
         .as_ref()
         .and_then(|summary| config::recorded(summary, s));
     let mut out = div().child(style::head().child(style::title(tag, s.config)));
@@ -102,10 +105,10 @@ pub(super) fn page(
             let Some(setting) = offered.iter().find(|o| o.key == *key) else {
                 continue;
             };
-            let held = set(setting.key);
+            let chosen = set(setting.key);
             let chips = setting.picks.iter().enumerate().map(|(nth, pick)| {
                 ui.on(
-                    style::chip(look, pick.token == held.trim())
+                    style::chip(look, pick.token == chosen.trim())
                         .id(SharedString::from(format!("set-{}-{nth}", setting.key))),
                     Act::Set(setting.key, pick.token.clone()),
                 )
@@ -161,30 +164,42 @@ pub(super) fn page(
                 .child(rows(look, lines)),
         );
     }
-    out.children(backups(ws, s, w, look, ui)).into_any_element()
+    out.children(backups(ws, s, w, look, ui, held))
+        .into_any_element()
 }
 
 /// `backups`: every backup in the record's folder, newest first, as the Kindle's own list states
 /// it against its own folder's record, each with its delete, and under them the delete for them
 /// all; `None` where the folder holds none.
-fn backups(ws: &Workspace, s: &Strings, w: &Words, look: &Look, ui: &Ui) -> Option<AnyElement> {
-    let every = ws.every_backup();
-    let mut held = Vec::new();
-    for run in every.chunk_by(|a, b| a.0 == b.0) {
-        let own = Record::load(&run[0].0.join(RECORD));
-        for (_, backup) in run {
-            held.push((backup, config::row(backup, &stated(&backup.path), &own, s)));
+fn backups(
+    ws: &Workspace,
+    s: &Strings,
+    w: &Words,
+    look: &Look,
+    ui: &Ui,
+    held: &Held,
+) -> Option<AnyElement> {
+    let listed = held.blocks.kept("settings-backups", || {
+        let every = ws.every_backup();
+        let mut listed = Vec::new();
+        for run in every.chunk_by(|a, b| a.0 == b.0) {
+            let own = Record::load(&run[0].0.join(RECORD));
+            for (_, backup) in run {
+                let row = config::row(backup, &stated(&backup.path), &own, s);
+                listed.push((backup.clone(), row));
+            }
         }
-    }
-    if held.is_empty() {
+        listed.sort_by(|a, b| b.0.stamp.cmp(&a.0.stamp));
+        listed
+    });
+    if listed.is_empty() {
         return None;
     }
-    held.sort_by(|a, b| b.0.stamp.cmp(&a.0.stamp));
-    let said = s.n_files.replace("{n}", &held.len().to_string()).replace(
+    let said = s.n_files.replace("{n}", &listed.len().to_string()).replace(
         "{size}",
-        &config::bytes(held.iter().map(|(b, _)| b.bytes).sum()),
+        &config::bytes(listed.iter().map(|(b, _)| b.bytes).sum()),
     );
-    let lines: Vec<Div> = held
+    let lines: Vec<Div> = listed
         .iter()
         .enumerate()
         .map(|(nth, (backup, row))| {
