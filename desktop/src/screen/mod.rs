@@ -22,6 +22,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -379,10 +380,15 @@ fn in_year(today: i64, year: i64) -> i64 {
     Span::Year.step(today, year - date::civil_from_days(today).0)
 }
 
+/// `BUILT`: how many records [`Shown::of`] has built.
+static BUILT: AtomicUsize = AtomicUsize::new(0);
+
 /// `Shown`: the record as every screen states it: `Stats` as of `today` under the settings
 /// `Workspace::config` names, each book in the metadata its Kindle's record sets, and each book's
 /// cover, tone and Kindle.
 pub struct Shown {
+    /// `id`: `BUILT` as the record was built, from 1, no two records sharing one.
+    pub id: usize,
     pub record: Record,
     pub stats: Stats,
     pub settings: Settings,
@@ -506,12 +512,8 @@ impl Shown {
         let tones = stats
             .books
             .iter()
-            .zip(&covers)
-            .map(|(b, c)| {
-                c.as_deref()
-                    .and_then(look::cover_tone)
-                    .unwrap_or_else(|| look::title_tone(&b.title))
-            })
+            .zip(look::cover_tones(&covers))
+            .map(|(b, tone)| tone.unwrap_or_else(|| look::title_tone(&b.title)))
             .collect();
         let own: Vec<(String, String)> = stats
             .books
@@ -529,6 +531,7 @@ impl Shown {
             set.lay_over(book);
         }
         Some(Shown {
+            id: BUILT.fetch_add(1, Ordering::Relaxed) + 1,
             record,
             stats,
             lang: ws.config.lang(),
@@ -841,6 +844,14 @@ impl Ctx<'_> {
         field
     }
 
+    /// `typed`: the words of the field `key` names, empty where the page holds none, noted in
+    /// [`act::Blocks::read`] as the page read them.
+    fn typed(&self, key: &Key) -> String {
+        let words = self.held.text(key, &self.app.borrow());
+        self.held.blocks.read(key, &words);
+        words
+    }
+
     /// `focused`: whether the field `key` names holds the keys.
     fn focused(&self, key: &Key) -> bool {
         self.held.focused.as_ref() == Some(key)
@@ -915,7 +926,7 @@ impl Ctx<'_> {
         let built = build();
         let used = self.held.used.borrow();
         let holds = (self.held.focused.as_ref()).is_some_and(|key| used[drawn..].contains(key));
-        blocks.built(key, holds);
+        blocks.built(key, holds, used.len() > drawn);
         out.child(built)
     }
 
@@ -1109,7 +1120,7 @@ impl Ctx<'_> {
                 field.set_colors(c(look.faint), style::selection());
             },
         );
-        let held = !self.held.text(&Key::Search, &self.app.borrow()).is_empty();
+        let held = !self.typed(&Key::Search).is_empty();
         let clear = {
             let field = field.clone();
             let tell = self.ui.teller(Key::Search);

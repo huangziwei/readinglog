@@ -1,7 +1,9 @@
-//! Config: the Kindle's settings in the sections, order and words of its own config page, the
+//! `settings`: the Kindle's settings in the sections, order and words of its config page, the
 //! record's folder, Reset and the backups; and the welcome a record holding no sitting opens on.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -9,13 +11,14 @@ use gpui::{
     relative,
 };
 
-use readinglog_native::backup;
+use readinglog_native::backup::{self, Backup};
 use readinglog_native::lang::Strings;
 use readinglog_native::record::Record;
+use readinglog_native::view::backups::Row;
 use readinglog_native::view::config::{self, Summary};
 
 use super::act::{Act, Held, Ui};
-use super::look::Look;
+use super::look::{self, Look, Stamp};
 use super::style::{self, BOLD, MONO, c};
 use super::{Shown, Words};
 use crate::workspace::{self, RECORD, Workspace};
@@ -52,7 +55,7 @@ fn act(look: &Look, ui: &Ui, id: impl Into<SharedString>, act: Act, said: &str) 
 pub(super) fn page(
     ws: &Workspace,
     shown: Option<&Shown>,
-    s: &Strings,
+    s: &'static Strings,
     w: &Words,
     look: &Look,
     tag: &str,
@@ -72,7 +75,7 @@ pub(super) fn page(
             _ => String::new(),
         }
     };
-    let summary = held.blocks.kept("settings-summary", || {
+    let summary = held.blocks.scrolling("settings-summary", || {
         shown.map(|shown| {
             let mut summary = Summary::of(&shown.record, &shown.stats, &ws.dir, false);
             for kindle in ws.kindles() {
@@ -173,22 +176,14 @@ pub(super) fn page(
 /// all; `None` where the folder holds none.
 fn backups(
     ws: &Workspace,
-    s: &Strings,
+    s: &'static Strings,
     w: &Words,
     look: &Look,
     ui: &Ui,
     held: &Held,
 ) -> Option<AnyElement> {
-    let listed = held.blocks.kept("settings-backups", || {
-        let every = ws.every_backup();
-        let mut listed = Vec::new();
-        for run in every.chunk_by(|a, b| a.0 == b.0) {
-            let own = Record::load(&run[0].0.join(RECORD));
-            for (_, backup) in run {
-                let row = config::row(backup, &stated(&backup.path), &own, s);
-                listed.push((backup.clone(), row));
-            }
-        }
+    let listed = held.blocks.scrolling("settings-backups", || {
+        let mut listed = reckoned(&ws.every_backup(), s);
         listed.sort_by(|a, b| b.0.stamp.cmp(&a.0.stamp));
         listed
     });
@@ -234,8 +229,42 @@ fn backups(
     )
 }
 
-/// What the backup at `at` states of itself, the record inside it standing in for the sittings
-/// and days an `about.tsv` naming no first day leaves out.
+/// `Rows`: each backup's row by path, beside its file's and record's [`Stamp`] and its strings.
+type Rows = HashMap<PathBuf, ((Stamp, Option<Stamp>, usize), Row)>;
+
+/// `ROWS`: the rows [`reckoned`] last made.
+static ROWS: LazyLock<Mutex<Rows>> = LazyLock::new(Mutex::default);
+
+/// `reckoned`: each backup `every` lists beside its [`config::row`] against the record of the folder
+/// it is filed under, in `s`; a backup whose file and record stand as [`ROWS`] holds them is not
+/// read again.
+fn reckoned(every: &[(PathBuf, Backup)], s: &'static Strings) -> Vec<(Backup, Row)> {
+    let mut rows = ROWS.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kept = Rows::new();
+    let mut out = Vec::new();
+    for run in every.chunk_by(|a, b| a.0 == b.0) {
+        let dir = run[0].0.join(RECORD);
+        let own = Record::load(&dir);
+        let held = look::stamp(&Record::file(&dir));
+        for (_, backup) in run {
+            let key =
+                look::stamp(&backup.path).map(|file| (file, held, std::ptr::from_ref(s) as usize));
+            let row = match (key, rows.remove(&backup.path)) {
+                (Some(key), Some((was, row))) if was == key => row,
+                _ => config::row(backup, &stated(&backup.path), &own, s),
+            };
+            if let Some(key) = key {
+                kept.insert(backup.path.clone(), (key, row.clone()));
+            }
+            out.push((backup.clone(), row));
+        }
+    }
+    *rows = kept;
+    out
+}
+
+/// `stated`: what the backup at `at` states of itself, the record inside it standing in for the
+/// sittings and days an `about.tsv` naming no first day leaves out.
 fn stated(at: &Path) -> backup::About {
     let said = backup::about(at).unwrap_or_default();
     if said.is_empty() || !said.first.is_empty() {
@@ -321,4 +350,57 @@ pub(super) fn welcome(
                 .child(w.where_backups),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use readinglog_native::lang::Lang;
+
+    use super::*;
+    use crate::tests::{book, record_of, scratch, sitting};
+
+    #[test]
+    fn a_backup_or_its_record_rewritten_is_reckoned_again() {
+        let s = Lang::English.strings();
+        let kindle = scratch("backup-rows");
+        let dir = kindle.join(RECORD);
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |days: &[&str]| {
+            let sittings = (days.iter())
+                .map(|day| sitting(&format!("{day}T09:00:00"), 100, 600))
+                .collect();
+            record_of(vec![book(100, "B0ROWS0001", "Rows")], sittings)
+        };
+        let (one, two) = (read(&["2026-12-01"]), read(&["2026-12-01", "2026-12-02"]));
+        one.save(&dir).unwrap();
+        let at = backup::keep_record(&kindle, &two, "261202:100000", false).unwrap();
+        let every = || -> Vec<(PathBuf, Backup)> {
+            let listed = backup::list(&kindle).into_iter();
+            listed.map(|held| (kindle.clone(), held)).collect()
+        };
+        let rows = || -> Vec<Row> {
+            reckoned(&every(), s)
+                .into_iter()
+                .map(|(_, row)| row)
+                .collect()
+        };
+        let direct = |own: &Record| -> Vec<Row> {
+            let made = every().into_iter();
+            made.map(|(_, held)| config::row(&held, &stated(&held.path), own, s))
+                .collect()
+        };
+        let first = rows();
+        assert_eq!(first, direct(&one));
+        assert_eq!(rows(), first);
+        two.save(&dir).unwrap();
+        let whole = rows();
+        assert_eq!(whole, direct(&two));
+        assert_ne!(whole, first);
+        let smaller =
+            backup::keep_record(&scratch("backup-rows-one"), &one, "261202:100000", false);
+        std::fs::copy(smaller.unwrap(), &at).unwrap();
+        let again = rows();
+        assert_eq!(again, direct(&two));
+        assert_ne!(again, whole);
+    }
 }

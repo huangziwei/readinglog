@@ -458,6 +458,7 @@ impl Root {
                 return;
             }
         };
+        self.held.blocks.stale();
         let today = self.clock.unwrap_or_else(|| date::now().0);
         self.today = today;
         let now = stamp(&ws, today);
@@ -530,7 +531,9 @@ impl Root {
         command: impl FnOnce(&Path) -> Answer<T>,
     ) -> Option<T> {
         let dir = self.folder();
-        match command(&dir) {
+        let answer = command(&dir);
+        self.held.blocks.forget();
+        match answer {
             Ok(answer) => {
                 if writes {
                     self.resync(cx);
@@ -740,14 +743,27 @@ impl Render for Root {
         let Some(ws) = self.ws.as_ref() else {
             return div().size_full().into_any_element();
         };
+        let left = self.drawn.as_ref().map(Route::link) != Some(self.route.link());
+        let top = left && self.held.focused != Some(Key::Search);
+        if top {
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
+        if left {
+            self.drawn = Some(self.route.clone());
+        }
         let shown = self.shown();
-        self.held.blocks.frame((
+        let page = self.held.page(
             self.route.link(),
             [self.width, self.height],
-            shown
-                .as_ref()
-                .map_or(0, |shown| Arc::as_ptr(shown) as usize),
-        ));
+            window.scale_factor(),
+            shown.as_ref().map_or(0, |shown| shown.id),
+            self.kindle.clone(),
+        );
+        let drawn = self
+            .held
+            .blocks
+            .drawn(&page, top, |key| self.held.text(key, cx));
+        self.held.blocks.frame(page, drawn, left);
         let page = screen::page(
             shown.as_deref(),
             ws,
@@ -759,17 +775,11 @@ impl Render for Root {
             &self.held,
             cx,
         );
-        if self.held.blocks.seen.is_none() {
+        if self.held.blocks.whole {
             let used = self.held.used.borrow();
             let kept = |key: &Key| used.contains(key) || matches!(key, Key::Paper(_) | Key::Copy);
             self.held.fields.borrow_mut().retain(|key, _| kept(key));
             self.held.was.borrow_mut().retain(|key, _| kept(key));
-        }
-        if self.drawn.as_ref().map(Route::link) != Some(self.route.link()) {
-            if self.held.focused != Some(Key::Search) {
-                self.scroll.set_offset(point(px(0.), px(0.)));
-            }
-            self.drawn = Some(self.route.clone());
         }
         if let Some((key, all)) = self.refocus.take() {
             let key = match &key {

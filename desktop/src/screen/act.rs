@@ -360,16 +360,17 @@ pub struct Held {
     pub whole: HashSet<String>,
     /// `editing`: what holds an editor open.
     pub editing: Option<Editing>,
-    /// `picked`: the books picked on Books, by their place in `Stats::books`; `picked_last`, the
-    /// one a click with Shift picks from.
+    /// `picked`: the books picked on Books, by their place in `Stats::books`.
     pub picked: Vec<usize>,
+    /// `picked_last`: the book a click with Shift picks from.
     pub picked_last: Option<usize>,
     /// `kindle`: the Kindle the add form adds a paper book to, where the folder holds several.
     pub kindle: Option<String>,
-    /// `cover`: the add form's picture; `staged`, the one the head's editor shows in the hero's
-    /// place; `off`, the editor taking a paper book's cover off.
+    /// `cover`: the add form's picture.
     pub cover: Option<Cover>,
+    /// `staged`: the picture the head's editor shows in the hero's place.
     pub staged: Option<Cover>,
+    /// `off`: whether the head's editor takes the paper book's cover off on Save.
     pub off: bool,
     /// `lit`: the cover a drag is over: `false` the add form's well, `true` a paper book's hero.
     pub lit: Option<bool>,
@@ -402,38 +403,106 @@ pub struct Blocks {
     pub laid: Rc<RefCell<HashMap<Block, (f32, f32)>>>,
     /// `seen`: the stretch of the column in view as the frame is drawn; `None` builds every block.
     pub seen: Option<(f32, f32)>,
+    /// `whole`: whether the frame keeps fields as a whole build does: every frame but a scroll.
+    pub whole: bool,
     /// `scroll`: the page column's scroll handle, a block's top reckoned from its content's top.
     pub scroll: ScrollHandle,
     /// `window`: the view drawing the page, drawn again where a spacer is laid out in view.
     pub window: Option<EntityId>,
     /// `made`: what [`Blocks::kept`] keeps, by its name.
-    made: RefCell<HashMap<&'static str, Rc<dyn Any>>>,
+    made: Made,
+    /// `scrolled`: what [`Blocks::scrolling`] keeps, by its name.
+    scrolled: Made,
     /// `holding`: the block whose last build drew the field holding the keys, never a spacer.
     holding: Cell<Option<Block>>,
-    /// `page` and `at`: the page the frame before drew, by its link, the column's width and the
-    /// window's height and its record's address, and the column's scroll offset then.
-    page: Option<(String, [f32; 2], usize)>,
+    /// `fielded`: the blocks whose last build drew a field.
+    fielded: RefCell<HashSet<Block>>,
+    /// `typed`: the words of each field the page read as it was built, by the field's key.
+    typed: RefCell<HashMap<Key, String>>,
+    /// `page`: the page the frame before drew, `None` once [`Blocks::forget`] runs.
+    page: Option<Page>,
+    /// `stale`: whether [`Blocks::stale`] ran since the frame before.
+    stale: bool,
+    /// `at`: the column's scroll offset as the frame before was drawn.
     at: f32,
+    /// `visits`: the pages left for another link, latest first, [`VISITS`] at most.
+    visits: Vec<Visit>,
+}
+
+/// `Made`: what a page reckons, by its name.
+type Made = RefCell<HashMap<&'static str, Rc<dyn Any>>>;
+
+/// `VISITS`: how many pages [`Blocks::visits`] holds.
+const VISITS: usize = 16;
+
+/// `Visit`: `page` as the frame leaving it laid it out: `laid`, its blocks' places; `fielded`,
+/// those drawing a field; `typed`, the words its fields held as it read them; `holding`, the block
+/// drawing the field holding the keys.
+struct Visit {
+    page: Page,
+    laid: HashMap<Block, (f32, f32)>,
+    fielded: HashSet<Block>,
+    typed: HashMap<Key, String>,
+    holding: Option<Block>,
+}
+
+/// `Drawn`: what a frame keeps of the frames before it, as [`Blocks::drawn`] finds it.
+#[derive(Clone, Copy)]
+pub enum Drawn {
+    /// `Scrolled`: the page the frame before drew, built in part, its kept figures kept.
+    Scrolled,
+    /// `Resized`: that page at another size or scale factor, built whole, its kept figures kept.
+    Resized,
+    /// `Back`: the page `Blocks::visits` holds at this place, opened at its top, built in part.
+    Back(usize),
+    /// `Afresh`: built whole, nothing kept.
+    Afresh,
+}
+
+/// `Page`: what a page is drawn from, its scroll offset aside: its link, the column's width and the
+/// window's height, the window's scale factor, its record's `id`, the Kindle plugged in, and what
+/// [`Held`] holds open.
+#[derive(Clone, PartialEq)]
+pub struct Page {
+    pub link: String,
+    pub size: [f32; 2],
+    pub scale: f32,
+    pub record: usize,
+    pub plugged: Option<String>,
+    card: Option<Card>,
+    whole: HashSet<String>,
+    editing: Option<Editing>,
+    picked: Vec<usize>,
+    picked_last: Option<usize>,
+    kindle: Option<String>,
+    cover: Option<Cover>,
+    staged: Option<Cover>,
+    off: bool,
+    lit: Option<bool>,
+    focused: Option<Key>,
+    shut: Option<Key>,
+    slim: Option<&'static str>,
 }
 
 impl Blocks {
-    /// `kept`: what `make` reckons, made once for the frames that scroll the page and kept under
-    /// `name` while they last.
+    /// `kept`: what `make` reckons, made once for the frames drawing one [`Page`] at any size and
+    /// scale factor, and kept under `name` while they last.
     pub fn kept<T: 'static>(&self, name: &'static str, make: impl FnOnce() -> T) -> Rc<T> {
-        let held = self.made.borrow().get(name).cloned();
-        if let Some(held) = held.and_then(|held| held.downcast::<T>().ok()) {
-            return held;
-        }
-        let made = Rc::new(make());
-        self.made.borrow_mut().insert(name, made.clone());
-        made
+        held_or_made(&self.made, name, make)
+    }
+
+    /// `scrolling`: what `make` reads, made again on every frame but a [`Drawn::Scrolled`] one
+    /// whose column scrolled, and kept under `name` across those.
+    pub fn scrolling<T: 'static>(&self, name: &'static str, make: impl FnOnce() -> T) -> Rc<T> {
+        held_or_made(&self.scrolled, name, make)
     }
 
     /// `spacer`: the height `block` was last laid out at, where it stood further than half the
     /// column's height from the stretch in view; `None` builds it, as it does the block holding
-    /// the keys.
+    /// the keys and, on a [`Blocks::whole`] frame, a block whose last build drew a field.
     pub fn spacer(&self, block: Block) -> Option<f32> {
-        if self.holding.get() == Some(block) {
+        let fielded = self.whole && self.fielded.borrow().contains(&block);
+        if fielded || self.holding.get() == Some(block) {
             return None;
         }
         let (from, to) = self.seen?;
@@ -442,13 +511,19 @@ impl Blocks {
         (top + height < from - reach || top > to + reach).then_some(height)
     }
 
-    /// `built` notes whether `block`, built, drew the field holding the keys.
-    pub fn built(&self, block: Block, holds: bool) {
+    /// `built` notes whether `block`, built, drew the field holding the keys and whether it drew a
+    /// field.
+    pub fn built(&self, block: Block, holds: bool, fields: bool) {
         if holds {
             self.holding.set(Some(block));
         } else if self.holding.get() == Some(block) {
             self.holding.set(None);
         }
+        let mut fielded = self.fielded.borrow_mut();
+        match fields {
+            true => fielded.insert(block),
+            false => fielded.remove(&block),
+        };
     }
 
     /// `noting`: what notes `block`, a spacer where `spacer`, in [`Blocks::laid`] as laid out over
@@ -483,26 +558,176 @@ impl Blocks {
         }
     }
 
-    /// `frame` sets [`Blocks::seen`] for a frame of `page`: where the frame before drew `page` and
-    /// the column has scrolled since, the column in view; else `None`, every block's place laid
-    /// afresh and nothing kept.
-    pub fn frame(&mut self, page: (String, [f32; 2], usize)) {
-        let at = f32::from(self.scroll.offset().y);
-        let scrolled = self.page.as_ref() == Some(&page) && self.at != at;
-        self.seen = scrolled.then(|| {
-            let gone = (-at).clamp(0., f32::from(self.scroll.max_offset().y));
-            (gone, gone + f32::from(self.scroll.bounds().size.height))
-        });
-        if !scrolled {
-            self.laid.borrow_mut().clear();
-            self.made.borrow_mut().clear();
+    /// `read` notes `words` as what the field `key` names held as the page read it.
+    pub fn read(&self, key: &Key, words: &str) {
+        self.typed
+            .borrow_mut()
+            .insert(key.clone(), words.to_string());
+    }
+
+    /// `drawn`: what a frame of `page` keeps, `text` giving each field's words: the page the frame
+    /// before drew, at any size, where no [`Blocks::stale`] ran since; else, where `top` opens the
+    /// page at its top, a visit to it; either one where its fields hold the words it read.
+    pub fn drawn(&self, page: &Page, top: bool, text: impl Fn(&Key) -> String) -> Drawn {
+        let as_read =
+            |typed: &HashMap<Key, String>| typed.iter().all(|(key, words)| text(key) == *words);
+        let was = (self.page.as_ref()).filter(|_| !self.stale && as_read(&self.typed.borrow()));
+        match was {
+            Some(was) if was == page => return Drawn::Scrolled,
+            Some(was) if was.resized(page) => return Drawn::Resized,
+            _ => {}
         }
-        self.page = Some(page);
+        let back = (self.visits.iter())
+            .position(|visit| top && visit.page == *page && as_read(&visit.typed));
+        back.map_or(Drawn::Afresh, Drawn::Back)
+    }
+
+    /// `stale` sets the next frame to keep nothing of the frame before it.
+    pub fn stale(&mut self) {
+        self.stale = true;
+    }
+
+    /// `forget`: [`Blocks::stale`], with every visit dropped and the page drawn kept out of them.
+    pub fn forget(&mut self) {
+        self.stale = true;
+        self.page = None;
+        self.visits.clear();
+    }
+
+    /// `frame` readies a frame of `page` as `drawn` has it, setting [`Blocks::seen`] and
+    /// [`Blocks::whole`]; where `left` says the frame before drew another link, its page joins the
+    /// visits, and visits to another record leave them.
+    pub fn frame(&mut self, page: Page, drawn: Drawn, left: bool) {
+        let back = match drawn {
+            Drawn::Back(at) => Some(self.visits.remove(at)),
+            _ => None,
+        };
+        if let Some(was) = self.page.take().filter(|_| left) {
+            self.visits.retain(|visit| visit.page != was);
+            let visit = Visit {
+                page: was,
+                laid: self.laid.take(),
+                fielded: self.fielded.take(),
+                typed: self.typed.take(),
+                holding: self.holding.take(),
+            };
+            self.visits.insert(0, visit);
+            self.visits.truncate(VISITS);
+        }
+        self.visits.retain(|visit| visit.page.record == page.record);
+        let at = f32::from(self.scroll.offset().y);
+        self.whole = !matches!(drawn, Drawn::Scrolled) || at == self.at;
+        if self.whole {
+            self.scrolled.borrow_mut().clear();
+        }
         self.at = at;
+        let gone = (-at).clamp(0., f32::from(self.scroll.max_offset().y));
+        let tall = f32::from(self.scroll.bounds().size.height);
+        self.seen = match (drawn, back) {
+            (Drawn::Scrolled, _) => Some((gone, gone + tall)),
+            (Drawn::Resized, _) => {
+                self.laid.borrow_mut().clear();
+                self.fielded.borrow_mut().clear();
+                None
+            }
+            (_, Some(visit)) => {
+                *self.laid.borrow_mut() = visit.laid;
+                *self.fielded.borrow_mut() = visit.fielded;
+                *self.typed.borrow_mut() = visit.typed;
+                self.holding.set(visit.holding);
+                self.made.borrow_mut().clear();
+                Some((gone, gone + tall.max(page.size[1])))
+            }
+            _ => {
+                self.laid.borrow_mut().clear();
+                self.fielded.borrow_mut().clear();
+                self.made.borrow_mut().clear();
+                self.typed.borrow_mut().clear();
+                None
+            }
+        };
+        self.stale = false;
+        self.page = Some(page);
+    }
+}
+
+/// `held_or_made`: what `held` holds under `name`, else what `make` makes, held there.
+fn held_or_made<T: 'static>(held: &Made, name: &'static str, make: impl FnOnce() -> T) -> Rc<T> {
+    let was = held.borrow().get(name).cloned();
+    if let Some(was) = was.and_then(|was| was.downcast::<T>().ok()) {
+        return was;
+    }
+    let made = Rc::new(make());
+    held.borrow_mut().insert(name, made.clone());
+    made
+}
+
+impl Page {
+    /// `resized`: whether `other` is `self` at another size or scale factor.
+    fn resized(&self, other: &Page) -> bool {
+        let at = Page {
+            size: other.size,
+            scale: other.scale,
+            ..self.clone()
+        };
+        at == *other
     }
 }
 
 impl Held {
+    /// `page`: the [`Page`] `self` draws at `link`, `size` the column's width and the window's
+    /// height, `scale` the window's scale factor, off the record `record` names with `plugged`
+    /// plugged in.
+    pub fn page(
+        &self,
+        link: String,
+        size: [f32; 2],
+        scale: f32,
+        record: usize,
+        plugged: Option<String>,
+    ) -> Page {
+        let Held {
+            card,
+            whole,
+            editing,
+            picked,
+            picked_last,
+            kindle,
+            cover,
+            staged,
+            off,
+            lit,
+            focused,
+            fields: _,
+            used: _,
+            was: _,
+            shut,
+            slim,
+            marks: _,
+            blocks: _,
+        } = self;
+        Page {
+            link,
+            size,
+            scale,
+            record,
+            plugged,
+            card: card.clone(),
+            whole: whole.clone(),
+            editing: editing.clone(),
+            picked: picked.clone(),
+            picked_last: *picked_last,
+            kindle: kindle.clone(),
+            cover: cover.clone(),
+            staged: staged.clone(),
+            off: *off,
+            lit: *lit,
+            focused: focused.clone(),
+            shut: shut.clone(),
+            slim: *slim,
+        }
+    }
+
     /// `close` closes whatever is held open: an editor, the cover it shows, a form.
     pub fn close(&mut self) {
         self.editing = None;
@@ -632,5 +857,164 @@ impl Ui {
             tell(Some(said.clone()), event.position, window, cx);
             cx.stop_propagation();
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `opened` readies `blocks` for a frame of `page` as the window does, `left` where the frame
+    /// before drew another link, the fields holding `words`.
+    fn opened(blocks: &mut Blocks, page: &Page, left: bool, words: &str) -> Drawn {
+        let drawn = blocks.drawn(page, left, |_| words.to_string());
+        blocks.frame(page.clone(), drawn, left);
+        drawn
+    }
+
+    /// `at`: the page `Held::default` draws at `link`, `width` wide.
+    fn at(link: &str, width: f32) -> Page {
+        Held::default().page(link.to_string(), [width, 600.], 2., 1, None)
+    }
+
+    #[test]
+    fn a_page_opened_again_is_built_in_part_off_its_last_visit() {
+        let (journal, today) = (at("/journal", 900.), at("/", 900.));
+        let mut blocks = Blocks::default();
+        assert!(matches!(
+            opened(&mut blocks, &journal, true, ""),
+            Drawn::Afresh
+        ));
+        let runs = (0..3).map(|nth| (("run", nth), (nth as f32 * 800., 800.)));
+        blocks.laid.borrow_mut().extend(runs);
+        assert!(matches!(
+            opened(&mut blocks, &today, true, ""),
+            Drawn::Afresh
+        ));
+        assert!(matches!(
+            opened(&mut blocks, &journal, true, ""),
+            Drawn::Back(0)
+        ));
+        assert_eq!(blocks.spacer(("run", 1)), None);
+        assert_eq!(blocks.spacer(("run", 2)), Some(800.));
+        blocks.forget();
+        assert!(matches!(
+            opened(&mut blocks, &today, true, ""),
+            Drawn::Afresh
+        ));
+        assert!(matches!(
+            opened(&mut blocks, &journal, true, ""),
+            Drawn::Afresh
+        ));
+        assert_eq!(blocks.spacer(("run", 2)), None);
+    }
+
+    #[test]
+    fn a_page_resized_keeps_its_figures_and_an_act_drops_them() {
+        let mut blocks = Blocks::default();
+        opened(&mut blocks, &at("/year/2026", 900.), true, "");
+        let made = blocks.kept("figures", || 1);
+        let resized = at("/year/2026", 700.);
+        assert!(matches!(
+            opened(&mut blocks, &resized, false, ""),
+            Drawn::Resized
+        ));
+        assert!(Rc::ptr_eq(&blocks.kept("figures", || 2), &made));
+        assert!(matches!(
+            opened(&mut blocks, &resized, false, ""),
+            Drawn::Scrolled
+        ));
+        blocks.stale();
+        assert!(matches!(
+            opened(&mut blocks, &resized, false, ""),
+            Drawn::Afresh
+        ));
+        assert_eq!(*blocks.kept("figures", || 2), 2);
+    }
+
+    #[test]
+    fn what_is_read_lasts_while_the_column_only_scrolls() {
+        let settings = at("/settings", 900.);
+        let mut blocks = Blocks::default();
+        opened(&mut blocks, &settings, true, "");
+        let read = blocks.scrolling("backups", || 1);
+        let kept = blocks.kept("summary", || 1);
+        blocks
+            .scroll
+            .set_offset(Point::new(Pixels::ZERO, Pixels::from(-40.)));
+        assert!(matches!(
+            opened(&mut blocks, &settings, false, ""),
+            Drawn::Scrolled
+        ));
+        assert!(Rc::ptr_eq(&blocks.scrolling("backups", || 2), &read));
+        assert!(matches!(
+            opened(&mut blocks, &settings, false, ""),
+            Drawn::Scrolled
+        ));
+        assert_eq!(*blocks.scrolling("backups", || 2), 2);
+        assert!(Rc::ptr_eq(&blocks.kept("summary", || 3), &kept));
+        blocks
+            .scroll
+            .set_offset(Point::new(Pixels::ZERO, Pixels::from(-80.)));
+        opened(&mut blocks, &at("/settings", 700.), false, "");
+        assert_eq!(*blocks.scrolling("backups", || 3), 3);
+    }
+
+    #[test]
+    fn a_block_drawing_a_field_is_built_on_every_frame_but_a_scroll() {
+        let (books, today) = (at("/books", 900.), at("/", 900.));
+        let mut blocks = Blocks::default();
+        opened(&mut blocks, &books, true, "");
+        blocks.built(("listed", 0), false, true);
+        blocks.built(("row", 0), false, false);
+        let far = [(("listed", 0), (2000., 400.)), (("row", 0), (2400., 400.))];
+        blocks.laid.borrow_mut().extend(far);
+        assert!(matches!(
+            opened(&mut blocks, &books, false, ""),
+            Drawn::Scrolled
+        ));
+        assert!(blocks.whole);
+        assert_eq!(blocks.spacer(("listed", 0)), None);
+        assert_eq!(blocks.spacer(("row", 0)), Some(400.));
+        blocks
+            .scroll
+            .set_offset(Point::new(Pixels::ZERO, Pixels::from(-40.)));
+        opened(&mut blocks, &books, false, "");
+        assert!(!blocks.whole);
+        assert_eq!(blocks.spacer(("listed", 0)), Some(400.));
+        opened(&mut blocks, &today, true, "");
+        assert!(matches!(
+            opened(&mut blocks, &books, true, ""),
+            Drawn::Back(0)
+        ));
+        assert!(blocks.whole);
+        assert_eq!(blocks.spacer(("listed", 0)), None);
+        assert_eq!(blocks.spacer(("row", 0)), Some(400.));
+    }
+
+    #[test]
+    fn a_page_whose_words_moved_is_built_whole() {
+        let (books, today) = (at("/books", 900.), at("/", 900.));
+        let mut blocks = Blocks::default();
+        opened(&mut blocks, &books, true, "salt");
+        blocks.read(&Key::Search, "salt");
+        assert!(matches!(
+            opened(&mut blocks, &books, false, "salt"),
+            Drawn::Scrolled
+        ));
+        assert!(matches!(
+            opened(&mut blocks, &books, false, "sal"),
+            Drawn::Afresh
+        ));
+        blocks.read(&Key::Search, "sal");
+        opened(&mut blocks, &today, true, "sal");
+        assert!(matches!(
+            blocks.drawn(&books, true, |_| "salt".into()),
+            Drawn::Afresh
+        ));
+        assert!(matches!(
+            blocks.drawn(&books, true, |_| "sal".into()),
+            Drawn::Back(0)
+        ));
     }
 }

@@ -82,11 +82,6 @@ fn tip<E: InteractiveElement>(cx: &Ctx, el: E, others: &[&str]) -> E {
     }
 }
 
-/// `typed`: the words of the field `key` names, empty where the page holds none.
-fn typed(cx: &Ctx, key: &Key) -> String {
-    cx.held.text(key, &cx.app.borrow())
-}
-
 /// `id`: an element id spelled from `parts`.
 fn id(parts: std::fmt::Arguments) -> SharedString {
     SharedString::from(parts.to_string())
@@ -432,7 +427,7 @@ fn types(cx: &Ctx, at: usize, values: &Values) -> Div {
                 .child(more),
         );
     }
-    let fresh = typed(cx, &Key::FreshType);
+    let fresh = cx.typed(&Key::FreshType);
     let kind = shown_type(cx, &fresh.trim().to_lowercase());
     out.child(name_field(cx, Key::FreshType, "", w.add_type))
         .child(
@@ -1233,7 +1228,7 @@ fn pick_of(
         return None;
     }
     let look = &cx.look;
-    let typed = typed(cx, key).trim().to_lowercase();
+    let typed = cx.typed(key).trim().to_lowercase();
     let languages: Vec<String> = names::TYPES.iter().map(|t| t.to_lowercase()).collect();
     let spoken = !r#type.is_empty() && languages.iter().any(|t| t == r#type);
     let shown: Vec<Offered> = offered
@@ -1303,7 +1298,7 @@ fn pick_of(
 fn adder(cx: &Ctx) -> Div {
     let look = &cx.look;
     let w = cx.w;
-    let kind = shown_type(cx, &typed(cx, &Key::AddType).trim().to_lowercase());
+    let kind = shown_type(cx, &cx.typed(&Key::AddType).trim().to_lowercase());
     let r#type = labelled(
         look,
         w.type_field,
@@ -1730,7 +1725,7 @@ pub(super) fn sheet(cx: &Ctx, sheet: &Sheet) -> AnyElement {
         let kind_typed = match under.iter().all(|t| t.new) {
             true => String::new(),
             false => {
-                let words = typed(cx, &Key::SheetType(r#type.to_string()));
+                let words = cx.typed(&Key::SheetType(r#type.to_string()));
                 shown_type(cx, &words.trim().to_lowercase())
             }
         };

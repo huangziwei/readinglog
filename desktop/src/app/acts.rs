@@ -72,14 +72,17 @@ impl Root {
         let work = cx.background_spawn(async move { command(&dir) });
         cx.spawn(async move |this, cx| {
             let answer = work.await;
-            let _ = this.update(cx, |root, cx| match answer {
-                Ok(answer) => {
-                    if writes {
-                        root.resync(cx);
+            let _ = this.update(cx, |root, cx| {
+                root.held.blocks.forget();
+                match answer {
+                    Ok(answer) => {
+                        if writes {
+                            root.resync(cx);
+                        }
+                        then(root, answer, cx)
                     }
-                    then(root, answer, cx)
+                    Err(err) => root.flash(&err, true, None, cx),
                 }
-                Err(err) => root.flash(&err, true, None, cx),
             });
         })
         .detach();
@@ -101,6 +104,7 @@ impl Root {
 
     /// `act` runs `act`.
     pub(super) fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        self.held.blocks.stale();
         match act {
             Act::Go(to) => self.go(to, cx),
             Act::PickBackup => {
