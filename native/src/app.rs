@@ -720,7 +720,7 @@ impl App {
                             self.draw(fb)?;
                         }
                         Action::Acting(act) => {
-                            self.acting(fb, act)?;
+                            self.acting(fb, input, act)?;
                             self.draw(fb)?;
                         }
                         Action::BackingUp => {
@@ -1162,6 +1162,7 @@ impl App {
                 self.delete_backup(at);
             }
             Hit::Rebuild => return self.ask_question(view::Act::Rebuild),
+            Hit::Diagnose => return self.ask_question(view::Act::Diagnose),
             Hit::Bar(card, bar) => {
                 let Some(by) = self.breakdown().by(card, bar) else {
                     return Action::Nothing;
@@ -1193,6 +1194,7 @@ impl App {
             Hit::ResetDone(keep) => return Action::Acting(view::Act::Reset(keep)),
             Hit::Restored(at) => return Action::Acting(view::Act::Restore(at)),
             Hit::Rebuilt => return Action::Acting(view::Act::Rebuild),
+            Hit::Diagnosed => return Action::Acting(view::Act::Diagnose),
         }
         Action::Redraw
     }
@@ -1308,6 +1310,13 @@ impl App {
                 bytes: backups,
                 named: String::new(),
             },
+            view::Act::Diagnose => view::Confirm {
+                about,
+                sittings: 0,
+                books: 0,
+                bytes: 0,
+                named: String::new(),
+            },
         };
         if self.state.confirm.as_ref() == Some(&confirm) {
             return Action::Nothing;
@@ -1317,8 +1326,8 @@ impl App {
     }
 
     /// `acting` carries `act` out under a banner over the whole screen, drawn from `Act::doing`.
-    /// `restore` and `rebuild` count their files onto it.
-    fn acting(&mut self, fb: &mut Framebuffer, act: view::Act) -> Result<()> {
+    /// `restore`, `rebuild` and `diagnose` count their files onto it.
+    fn acting(&mut self, fb: &mut Framebuffer, input: &mut Input, act: view::Act) -> Result<()> {
         self.state.confirm = None;
         let (headline, note) = act.doing(self.lang.strings());
         self.banner(fb, &headline, &note, "", true)?;
@@ -1326,9 +1335,12 @@ impl App {
             view::Act::Reset(keep) => self.reset(keep),
             view::Act::Restore(at) => self.restore(fb, &headline, &note, at),
             view::Act::Rebuild => self.rebuild(fb, &headline, &note),
+            // `diagnose` leaves the record as it stands, and nothing to learn again.
+            view::Act::Diagnose => return self.diagnose(fb, input, &headline, &note),
         }
         self.relearn();
-        Ok(())
+        // `Input::discard`: the page the act leaves behind never took what was tapped while it ran.
+        input.discard()
     }
 
     /// `library::read` through `Record::remember`, then every source that identifies a book the
@@ -1375,7 +1387,7 @@ impl App {
         identified.found()
     }
 
-    /// `backing_up` writes a backup of the record under a banner, and state what it came to on an
+    /// `backing_up` writes a backup of the record under a banner, and states what it came to on an
     /// outcome banner `App::hold` keeps up.
     fn backing_up(&mut self, fb: &mut Framebuffer, input: &mut Input) -> Result<()> {
         let s = self.lang.strings();
@@ -1399,6 +1411,8 @@ impl App {
                 s.back_up_failed.to_string()
             }
         };
+        // A tap made while the backup was written would take the outcome down as it went up.
+        input.discard()?;
         self.banner(fb, &headline, &[said], "", true)?;
         self.hold(input, OUTCOME_LINGER)
     }
@@ -1491,6 +1505,49 @@ impl App {
         });
         self.record = record;
         out
+    }
+
+    /// `diagnose` writes `dumplogs.zip` through `dump::write`, counting the logs it reads onto the
+    /// banner, and leaves its last word up: the zip and its size, or that nothing was written.
+    fn diagnose(
+        &mut self,
+        fb: &mut Framebuffer,
+        input: &mut Input,
+        headline: &str,
+        note: &[String],
+    ) -> Result<()> {
+        let s = self.lang.strings();
+        let script = self.dir.join(crate::dump::SCRIPT);
+        let out = std::path::Path::new(crate::dump::OUT);
+        let mut painted = usize::MAX;
+        let written = crate::dump::write(&script, out, &mut |done, total| {
+            if done == painted {
+                return;
+            }
+            painted = done;
+            let step = crate::ui::splash::step(s.step_logs, done, total);
+            let _ = self.banner(fb, headline, note, &step, false);
+        });
+        // A tap made while the script ran would take the outcome down as it went up.
+        input.discard()?;
+        let said = match written {
+            Ok(bytes) => {
+                eprintln!("diagnostics: {} holds {bytes} bytes", out.display());
+                let named = out
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                s.diagnose_done
+                    .replace("{file}", &named)
+                    .replace("{size}", &view::config::bytes(bytes))
+            }
+            Err(err) => {
+                eprintln!("!! diagnostics: nothing was written — {err}");
+                s.diagnose_failed.to_string()
+            }
+        };
+        self.banner(fb, headline, &[said], "", true)?;
+        self.hold(input, OUTCOME_LINGER)
     }
 
     /// `Record::rebuild`, counting the log files it opens onto the banner.

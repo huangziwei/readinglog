@@ -17,8 +17,9 @@ WORK=/mnt/us/dumplogs.part
 # first, and report.txt says what went. Nothing bounds what $SOURCES reads.
 CAP=5242880
 TRIMS=8
-# $HOLD_SECS bounds hold.
-HOLD_SECS=6
+# $HOLD_SECS bounds hold. The app runs this with HOLD_SECS=0, its own banner
+# holding the last word.
+HOLD_SECS=${HOLD_SECS:-6}
 # report.txt names the $LARGEST largest sources by size.
 LARGEST=5
 

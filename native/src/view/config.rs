@@ -381,6 +381,16 @@ fn sections<'a>(
         apart: None,
     };
 
+    // `diagnostics`: one button, as `update` is.
+    let diagnostics = Row {
+        label: s.diagnostics_row,
+        options: vec![(s.diagnose.to_string(), plain)],
+        on: NONE_ON,
+        hit: Box::new(|_| Hit::Diagnose),
+        one_row: false,
+        apart: None,
+    };
+
     // `recorded` measures the record `reset` and `restore` act on, on the heading.
     let recorded = recorded(summary, s);
 
@@ -457,6 +467,7 @@ fn sections<'a>(
                     value: update::VERSION.to_string(),
                 },
                 Line::Set(update),
+                Line::Set(diagnostics),
             ],
         },
     ]
@@ -502,6 +513,11 @@ pub fn question(confirm: &Confirm, s: &crate::lang::Strings) -> (String, String,
             s.rebuild_note.to_string(),
             s.rebuild_do.to_string(),
         ),
+        Act::Diagnose => (
+            s.diagnose_ask.into(),
+            s.diagnose_note.to_string(),
+            s.diagnose_do.to_string(),
+        ),
     }
 }
 
@@ -521,6 +537,7 @@ pub fn asking(cx: &mut Ctx, area: Rect, confirm: &Confirm) {
         Act::Reset(keep) => Hit::ResetDone(keep),
         Act::Restore(at) => Hit::Restored(at),
         Act::Rebuild => Hit::Rebuilt,
+        Act::Diagnose => Hit::Diagnosed,
     };
     // `Act::Restore` carries a third answer, `Hit::Deleted`.
     let mut answers: Vec<(&str, Hit)> = vec![(s.cancel, Hit::Dismiss), (&answer, carry)];
@@ -844,6 +861,12 @@ mod tests {
         assert_eq!(update.options.len(), 1);
         assert_eq!((update.hit)(0), Hit::Update);
         assert!(update.on >= update.options.len(), "a button drawn filled");
+
+        // `diagnostics`: one chip under it, never lit.
+        let diagnostics = row(&page, page.len() - 1, 2);
+        assert_eq!(diagnostics.options.len(), 1);
+        assert_eq!((diagnostics.hit)(0), Hit::Diagnose);
+        assert!(diagnostics.on >= diagnostics.options.len());
     }
 
     /// The record section of a page built over `record`, in `lang`.
@@ -1082,6 +1105,7 @@ mod tests {
             Act::Reset(true),
             Act::Reset(false),
             Act::Restore(0),
+            Act::Diagnose,
         ] {
             let asked = Confirm {
                 about,
@@ -1092,11 +1116,20 @@ mod tests {
             assert!(!note.is_empty(), "{about:?} states nothing");
             assert!(!answer.is_empty(), "{about:?} offers no answer");
         }
-        // `Act::Rebuild`'s note names the minutes.
+        // `Act::Rebuild`'s note names the minutes, and `Act::Diagnose`'s too.
         let (_, note, _) = question(&blank, s);
         assert!(
             note.contains("minute"),
             "the rebuild names no time: {note:?}"
+        );
+        let diagnose = Confirm {
+            about: Act::Diagnose,
+            ..blank
+        };
+        let (_, note, _) = question(&diagnose, s);
+        assert!(
+            note.contains("minute"),
+            "the diagnostics name no time: {note:?}"
         );
     }
 
@@ -1310,6 +1343,8 @@ mod tests {
             assert_eq!(about.heading, lang.strings().about, "{lang:?}");
             let update = row(&page, page.len() - 1, 1);
             assert!(!update.options[0].0.is_empty(), "{lang:?}");
+            let diagnostics = row(&page, page.len() - 1, 2);
+            assert!(!diagnostics.options[0].0.is_empty(), "{lang:?}");
         }
     }
 

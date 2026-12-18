@@ -465,6 +465,18 @@ pub struct Strings {
     pub update_bad_download: &'static str,
     pub update_wrong_build: &'static str,
     pub update_not_placed: &'static str,
+    /// `diagnostics_row`: the About row writing `dumplogs.zip` for a bug report, and its button.
+    pub diagnostics_row: &'static str,
+    pub diagnose: &'static str,
+    /// `diagnose_ask`: writing it, every log read.
+    pub diagnose_ask: &'static str,
+    pub diagnose_note: &'static str,
+    pub diagnose_do: &'static str,
+    /// `diagnose_doing`: the line under the banner while the logs are read.
+    pub diagnose_doing: &'static str,
+    /// `diagnose_done`: how it ended, `{file}` and `{size}` the zip written.
+    pub diagnose_done: &'static str,
+    pub diagnose_failed: &'static str,
 
     /// `hours`, `minutes`: appended to a figure across [`Strings::unit_space`].
     pub hours: &'static str,
@@ -718,6 +730,17 @@ const ENGLISH: Strings = Strings {
     update_bad_download: "The download did not arrive whole.",
     update_wrong_build: "That build does not run on this Kindle.",
     update_not_placed: "The new copy would not go into place.",
+    diagnostics_row: "Diagnostics",
+    diagnose: "Write dumplogs.zip",
+    diagnose_ask: "Write a diagnostics file?",
+    diagnose_note: "Every log the Kindle still holds is read, which takes a few \
+                    minutes. The file it writes for a bug report, dumplogs.zip in \
+                    the Kindle's top folder, holds your library, your reading \
+                    record and the lines of those logs about reading.",
+    diagnose_do: "Write it",
+    diagnose_doing: "Reading every log the Kindle still holds.",
+    diagnose_done: "Written to {file}, {size}. Plug the Kindle in over USB to send it.",
+    diagnose_failed: "Nothing was written.",
 
     hours: "h",
     minutes: "m",
@@ -986,6 +1009,19 @@ const GERMAN: Strings = Strings {
     update_bad_download: "Der Download kam nicht vollständig an.",
     update_wrong_build: "Diese Fassung läuft nicht auf diesem Kindle.",
     update_not_placed: "Die neue Fassung ließ sich nicht einsetzen.",
+    diagnostics_row: "Diagnose",
+    diagnose: "dumplogs.zip schreiben",
+    diagnose_ask: "Eine Diagnosedatei schreiben?",
+    diagnose_note: "Jedes Protokoll auf dem Kindle wird gelesen, was einige \
+                    Minuten dauert. Die Datei für einen Fehlerbericht, \
+                    dumplogs.zip im obersten Ordner des Kindle, enthält die \
+                    Bibliothek, die Aufzeichnung und die Zeilen dieser \
+                    Protokolle, die das Lesen betreffen.",
+    diagnose_do: "Schreiben",
+    diagnose_doing: "Liest jedes Protokoll auf dem Kindle.",
+    diagnose_done: "Geschrieben in {file}, {size}. Zum Senden den Kindle per USB \
+                    anschließen.",
+    diagnose_failed: "Es wurde nichts geschrieben.",
 
     hours: "h",
     minutes: "m",
@@ -1242,6 +1278,16 @@ const JAPANESE: Strings = Strings {
     update_bad_download: "ダウンロードが完全ではありませんでした。",
     update_wrong_build: "この Kindle では動かないビルドです。",
     update_not_placed: "新しいファイルを入れ替えられませんでした。",
+    diagnostics_row: "診断",
+    diagnose: "dumplogs.zip を作成",
+    diagnose_ask: "診断ファイルを作成しますか？",
+    diagnose_note: "Kindleに残っているログをすべて読むので、数分かかります。\
+                    不具合の報告用にKindleの最上位フォルダへ書き出す dumplogs.zip には、\
+                    ライブラリと読書の記録、ログのうち読書に関わる行が入ります。",
+    diagnose_do: "作成",
+    diagnose_doing: "Kindleに残っているログを読んでいます。",
+    diagnose_done: "{file} に書き出しました（{size}）。USBでKindleをつないで送ってください。",
+    diagnose_failed: "何も書き出されませんでした。",
 
     hours: "時間",
     minutes: "分",
@@ -1483,6 +1529,16 @@ const SIMPLIFIED: Strings = Strings {
     update_bad_download: "下载不完整。",
     update_wrong_build: "该版本无法在此 Kindle 上运行。",
     update_not_placed: "新文件无法就位。",
+    diagnostics_row: "诊断",
+    diagnose: "生成 dumplogs.zip",
+    diagnose_ask: "生成诊断文件？",
+    diagnose_note: "Kindle 上仍保留的日志会全部读一遍，需要几分钟。\
+                    为问题报告生成的 dumplogs.zip 位于 Kindle 根目录，\
+                    包含图书馆、阅读记录，以及日志中与阅读有关的行。",
+    diagnose_do: "生成",
+    diagnose_doing: "正在读取 Kindle 上的日志。",
+    diagnose_done: "已写入 {file}，{size}。用 USB 连接 Kindle 即可发送。",
+    diagnose_failed: "未写出任何内容。",
 
     hours: "小时",
     minutes: "分",
@@ -1735,6 +1791,16 @@ const TRADITIONAL: Strings = Strings {
     update_bad_download: "下載不完整。",
     update_wrong_build: "此版本無法在這台 Kindle 上執行。",
     update_not_placed: "新檔案無法就位。",
+    diagnostics_row: "診斷",
+    diagnose: "產生 dumplogs.zip",
+    diagnose_ask: "產生診斷檔案？",
+    diagnose_note: "Kindle 上仍保留的日誌會全部讀一遍，需要幾分鐘。\
+                    為問題回報產生的 dumplogs.zip 位於 Kindle 根目錄，\
+                    包含圖書館、閱讀記錄，以及日誌中與閱讀有關的行。",
+    diagnose_do: "產生",
+    diagnose_doing: "正在讀取 Kindle 上的日誌。",
+    diagnose_done: "已寫入 {file}，{size}。用 USB 連接 Kindle 即可傳送。",
+    diagnose_failed: "未寫出任何內容。",
 
     hours: "小時",
     minutes: "分",
@@ -1946,6 +2012,7 @@ mod tests {
                 ("reset_none", s.reset_none_ask, s.reset_none_note),
                 ("restore", s.restore_ask, s.restore_note),
                 ("rebuild", s.rebuild_ask, s.rebuild_note),
+                ("diagnose", s.diagnose_ask, s.diagnose_note),
                 ("restart", s.restart_ask, s.restart_note),
                 ("mark", s.mark_ask, s.mark_note),
                 ("unmark", s.unmark_ask, s.unmark_note),
@@ -1989,6 +2056,7 @@ mod tests {
                 s.reset_none_do,
                 s.restore_do,
                 s.rebuild_do,
+                s.diagnose_do,
                 s.clear_keep,
                 s.clear_forget,
                 s.clear,

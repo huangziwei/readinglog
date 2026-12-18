@@ -143,7 +143,26 @@ impl Touch {
                 false => "refused",
             },
         );
-        Ok(Self {
+        Ok(Self::reading(
+            said,
+            file,
+            grabbed,
+            orientation,
+            fb_xres,
+            fb_yres,
+        ))
+    }
+
+    /// `reading`: a reader of `file` holding no stroke, `grabbed` whether its `EVIOCGRAB` took.
+    fn reading(
+        said: String,
+        file: File,
+        grabbed: bool,
+        orientation: Orientation,
+        fb_xres: u32,
+        fb_yres: u32,
+    ) -> Self {
+        Self {
             said,
             file,
             cur_x: 0,
@@ -164,7 +183,13 @@ impl Touch {
             orientation,
             fb_xres,
             fb_yres,
-        })
+        }
+    }
+
+    /// `over`: a reader of `file` in place of a device, upright on a 1264×1680 panel.
+    #[cfg(test)]
+    pub(super) fn over(file: File) -> Self {
+        Self::reading(String::new(), file, false, Orientation::Up, 1264, 1680)
     }
 
     /// Raw fd for `poll(2)` multiplexing with the button device (see

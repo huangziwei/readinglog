@@ -81,6 +81,7 @@ const ACTS: &[(&str, Act)] = &[
     ("reset", Act::Reset(true)),
     ("restore", Act::Restore(0)),
     ("rebuild", Act::Rebuild),
+    ("diagnose", Act::Diagnose),
 ];
 
 /// `Said`: what one of [`BANNERS`] is saying, made when a shot names it.
@@ -527,6 +528,7 @@ fn draw(app: &mut App, fb: &mut Framebuffer, shot: &Shot, week: WeekStart) -> Re
             Some("nobackup") => Some(Act::Reset(false)),
             Some("restore" | "gone") => Some(Act::Restore(0)),
             Some("rebuild") => Some(Act::Rebuild),
+            Some("diagnose") => Some(Act::Diagnose),
             Some("many" | "many2" | "backups" | "backups2") | None => None,
             Some(other) => bail!("no config shot called {other}"),
         });
@@ -604,7 +606,7 @@ fn acting(app: &mut App, fb: &mut Framebuffer, of: &str) -> Result<()> {
     let step = match about {
         Act::Reset(_) => String::new(),
         Act::Restore(_) => splash::step(s.step_files, 118, 436),
-        Act::Rebuild => splash::step(s.step_logs, 31, 97),
+        Act::Rebuild | Act::Diagnose => splash::step(s.step_logs, 31, 97),
     };
     app.banner(fb, &headline, &note, &step, true)
 }
@@ -818,7 +820,7 @@ fn list() {
                 "  (:<index> :<index>:graphs :<index>:graphs:<n> :<index>:journal\n   :<index>:journal:<n> :<index>:journal:earliest :<index>:find\n   :<index>:find:<query> :<index>:restart :<index>:mark :<index>:unmark\n   :<index>:clear :<index>:cleared :<index>:written :<index>:written:<n>\n   :<index>:journal:open:<n> :<index>:written:open:<n>:<page>\n   :paper :paper:graphs :fixed :fixed:graphs)"
             }
             "config" => {
-                "  (:reset :nobackup :restore :gone :rebuild :many :many2 :backups\n   :backups2)"
+                "  (:reset :nobackup :restore :gone :rebuild :diagnose :many :many2\n   :backups :backups2)"
             }
             "search" | "journal" => "  (:<query> :empty :none :down :preedit)",
             "books" => {

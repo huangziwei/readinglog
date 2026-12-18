@@ -121,6 +121,20 @@ impl Input {
         }
     }
 
+    /// `discard` reads and drops every event queued on both devices. A tap made while an act held
+    /// the screen and read nothing was aimed at a frame since gone: it answers nothing.
+    pub fn discard(&mut self) -> Result<()> {
+        // `Touch::next_event` answers `None` once the queue is empty: its device never blocks.
+        while self.touch.next_event()?.is_some() {}
+        if let Some(buttons) = self.buttons.as_mut() {
+            // The button device blocks on a read, so each is asked for first.
+            while readable(buttons.raw_fd()) {
+                buttons.read_one()?;
+            }
+        }
+        Ok(())
+    }
+
     /// Block until the next event from either device (see
     /// [`Self::next_deadline`]); the everyday call, with only the idle
     /// `TICK_MS` wake and no arm deadline.
@@ -224,5 +238,107 @@ impl Input {
 
             // Spurious wake with no POLLIN — poll again.
         }
+    }
+}
+
+/// `readable`: whether `fd` holds something to read now, asked without waiting.
+fn readable(fd: RawFd) -> bool {
+    let mut one = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let rc = unsafe { libc::poll(&mut one, 1, 0) };
+    rc > 0 && one.revents & libc::POLLIN != 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::File;
+    use std::io::{PipeWriter, Write};
+    use std::os::fd::{AsRawFd, OwnedFd};
+
+    const EV_SYN: u16 = 0x00;
+    const EV_KEY: u16 = 0x01;
+    const EV_ABS: u16 = 0x03;
+    const ABS_MT_POSITION_X: u16 = 0x35;
+    const ABS_MT_POSITION_Y: u16 = 0x36;
+    const ABS_MT_TRACKING_ID: u16 = 0x39;
+    const KEY_PAGEUP: u16 = 104;
+
+    /// `event`: one `input_event` as both readers take it, its timestamp zero.
+    fn event(type_: u16, code: u16, value: i32) -> [u8; 16] {
+        let mut raw = [0u8; 16];
+        raw[8..10].copy_from_slice(&type_.to_ne_bytes());
+        raw[10..12].copy_from_slice(&code.to_ne_bytes());
+        raw[12..16].copy_from_slice(&value.to_ne_bytes());
+        raw
+    }
+
+    /// `tap`: a finger down at `x`, `y` and lifted, each closed by a `SYN_REPORT`.
+    fn tap(x: i32, y: i32) -> Vec<u8> {
+        [
+            event(EV_ABS, ABS_MT_TRACKING_ID, 7),
+            event(EV_ABS, ABS_MT_POSITION_X, x),
+            event(EV_ABS, ABS_MT_POSITION_Y, y),
+            event(EV_SYN, 0, 0),
+            event(EV_ABS, ABS_MT_TRACKING_ID, -1),
+            event(EV_SYN, 0, 0),
+        ]
+        .concat()
+    }
+
+    /// `pipe`: a device's two ends, the end read as a `File` that blocks as `blocks` says.
+    fn pipe(blocks: bool) -> (File, PipeWriter) {
+        let (read, write) = std::io::pipe().unwrap();
+        let read = File::from(OwnedFd::from(read));
+        if !blocks {
+            assert_eq!(
+                unsafe { libc::fcntl(read.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) },
+                0
+            );
+        }
+        (read, write)
+    }
+
+    /// `devices`: an `Input` over a touch device that never blocks and a button device that
+    /// does, as `Touch::open` and `Buttons::open` take them.
+    fn devices() -> (Input, PipeWriter, PipeWriter) {
+        let (touch, finger) = pipe(false);
+        let (buttons, bezel) = pipe(true);
+        let input = Input::new(Touch::over(touch), Some(Buttons::over(buttons)));
+        (input, finger, bezel)
+    }
+
+    #[test]
+    fn what_was_queued_is_dropped_and_what_comes_after_is_read() {
+        let (mut input, mut finger, mut bezel) = devices();
+        finger.write_all(&tap(100, 200)).unwrap();
+        finger.write_all(&tap(300, 400)).unwrap();
+        bezel.write_all(&event(EV_KEY, KEY_PAGEUP, 1)).unwrap();
+        input.discard().unwrap();
+        let soon = Instant::now() + Duration::from_millis(50);
+        assert_eq!(input.next_deadline(Some(soon)).unwrap(), InputEvent::Tick);
+
+        finger.write_all(&tap(500, 600)).unwrap();
+        let soon = Instant::now() + Duration::from_secs(1);
+        assert_eq!(
+            input.next_deadline(Some(soon)).unwrap(),
+            InputEvent::Touch(TouchEvent::Down { x: 500, y: 600 })
+        );
+        assert_eq!(
+            input.next_deadline(Some(soon)).unwrap(),
+            InputEvent::Touch(TouchEvent::Up { x: 500, y: 600 })
+        );
+    }
+
+    /// A button device read with nothing on it would never answer.
+    #[test]
+    fn nothing_queued_is_nothing_to_wait_for() {
+        let (mut input, _finger, _bezel) = devices();
+        let began = Instant::now();
+        input.discard().unwrap();
+        assert!(began.elapsed() < Duration::from_secs(1));
     }
 }

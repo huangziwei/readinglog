@@ -11,6 +11,7 @@ pub mod clippings;
 pub mod clock;
 pub mod covers;
 pub mod date;
+pub mod dump;
 pub mod eink;
 pub mod font;
 pub mod hanfold;

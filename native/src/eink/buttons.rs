@@ -73,6 +73,19 @@ impl Buttons {
         }))
     }
 
+    /// `over`: a reader of `file` in place of a device.
+    #[cfg(test)]
+    pub(super) fn over(file: File) -> Self {
+        Self {
+            node: String::new(),
+            file,
+            grabbed: false,
+            exclusive: false,
+            covered: false,
+            orientation: Orientation::Up,
+        }
+    }
+
     /// Raw fd for `poll(2)` multiplexing alongside the touchscreen — see
     /// [`crate::eink::input`].
     pub fn raw_fd(&self) -> RawFd {

@@ -134,6 +134,9 @@ pub enum Hit {
     /// `Rebuild` asks to read every log again, and read them.
     Rebuild,
     Rebuilt,
+    /// `Diagnose` asks to write `dumplogs.zip` for a bug report, and write it.
+    Diagnose,
+    Diagnosed,
     /// `Bar`: a Breakdown card's bar by the card's place and its own, `None` its unset bar.
     Bar(usize, Option<usize>),
     /// `Whole`: open the Breakdown card at this place whole, on a page of its own.
@@ -160,7 +163,8 @@ pub struct Confirm {
     pub named: String,
 }
 
-/// `Act`: which act on the whole record a [`Confirm`] asks about.
+/// `Act`: which long act a [`Confirm`] asks about: three on the whole record, and one over the logs
+/// that leaves the record as it stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
     /// `Reset`: empty the record; the flag is whether a backup is kept.
@@ -169,16 +173,19 @@ pub enum Act {
     Restore(usize),
     /// `Rebuild` reads every log again.
     Rebuild,
+    /// `Diagnose` writes `dumplogs.zip` through [`crate::dump::write`].
+    Diagnose,
 }
 
 impl Act {
     /// `doing`: the headline and the note a banner over this act draws, the headline `reset_row`,
-    /// `restore_do` or `rebuild_head`.
+    /// `restore_do`, `rebuild_head` or `diagnostics_row`.
     pub fn doing(self, s: &Strings) -> (String, Vec<String>) {
         let (headline, said) = match self {
             Act::Reset(_) => (s.reset_row, s.reset_doing),
             Act::Restore(_) => (s.restore_do, s.restore_doing),
             Act::Rebuild => (s.rebuild_head, s.rebuild_doing),
+            Act::Diagnose => (s.diagnostics_row, s.diagnose_doing),
         };
         (headline.into(), vec![said.into()])
     }
