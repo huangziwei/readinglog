@@ -623,22 +623,35 @@ impl Record {
 
     /// `read_from`: the instant a pass starts reading the log at, never under [`Self::reset_at`]:
     /// [`Self::watermark`], or under `Self::open_at_watermark` the newest sitting's own start,
-    /// re-measuring that sitting whole.
+    /// re-measuring that sitting whole, and back past any sitting that instant falls inside.
     pub fn read_from(&self) -> String {
         self.starts_at().max(self.reset_at.clone())
     }
 
     /// [`Self::read_from`] before [`Self::reset_at`] is applied; an empty `sittings` answers the
-    /// empty string, and [`Self::watermark`] bounds nothing.
+    /// empty string, and [`Self::watermark`] bounds nothing. A sitting begun before that instant
+    /// and ending past it moves it back to the sitting's own start: a pass restates each sitting
+    /// from all of its lines.
     fn starts_at(&self) -> String {
         let Some(newest) = self.sittings.last() else {
             return String::new();
         };
         let start = log_stamp(&self.continued_from(newest).started_at).unwrap_or_default();
-        if self.watermark.is_empty() || self.open_at_watermark(newest) {
-            return start;
+        let mut from = match self.watermark.is_empty() || self.open_at_watermark(newest) {
+            true => start,
+            false => self.watermark.clone().max(start),
+        };
+        loop {
+            let cut = iso_stamp(&from);
+            let Some(straddling) = self
+                .sittings
+                .iter()
+                .find(|s| s.started_at < cut && s.ended_at > cut)
+            else {
+                return from;
+            };
+            from = log_stamp(&self.continued_from(straddling).started_at).unwrap_or_default();
         }
-        self.watermark.clone().max(start)
     }
 
     /// `continued_from`: the sitting `sitting` continues across a midnight cut: the same book's
@@ -675,7 +688,9 @@ impl Record {
     }
 
     /// `absorb` folds `lines` into the record: what `lines` measured replaces every sitting at or
-    /// after `from`, less those [`Self::barred`] answers for.
+    /// after `from`, less those [`Self::barred`] answers for. A `from` [`Self::read_from`] answered
+    /// is an instant the Kindle was awake at: a sitting's start, the newest line a pass read with
+    /// the app open, or a reset made in it.
     pub fn absorb(&mut self, lines: &[String], from: &str) -> (usize, usize) {
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let cut = match from.is_empty() {
@@ -691,8 +706,13 @@ impl Record {
                 &self.sittings[at..]
             }
         };
-        let parsed =
-            crate::log::sitting::parse_restating(refs.iter().copied(), &self.counters, restated);
+        let awake_at = crate::log::line::stamp(from).map(|at| at.abs);
+        let parsed = crate::log::sitting::parse_restating(
+            refs.iter().copied(),
+            &self.counters,
+            restated,
+            awake_at,
+        );
         // `k`: Ahead of the sittings: `Self::barred` places one through `ends`.
         for (k, v) in crate::log::line::frombook_map(refs.iter().copied()) {
             self.learn_end(k, v);
@@ -4126,6 +4146,23 @@ m	260911:115340	7200
         assert_eq!(one_sitting("260807:112543").read_from(), "260807:112543");
     }
 
+    /// A sitting another overlaps, a book the log named partway through it: the pass reads from
+    /// the earlier one's start, so its pages are not read into the later one.
+    #[test]
+    fn the_pass_rewinds_past_a_sitting_the_newest_one_overlaps() {
+        let mut record = one_sitting("260807:110300");
+        record.sittings.push(sitting(
+            "2026-08-07T10:50:00",
+            "2026-08-07T11:00:00",
+            243,
+            600,
+        ));
+        assert_eq!(record.read_from(), "260807:101501");
+        // Back to back, the newest alone is read again.
+        record.sittings[1].started_at = "2026-08-07T10:55:43".into();
+        assert_eq!(record.read_from(), "260807:105543");
+    }
+
     #[test]
     fn a_record_holding_no_sitting_reads_the_whole_log() {
         let bare = Record {
@@ -4991,6 +5028,72 @@ m	260911:115340	7200
             Some(110),
             "the sitting was lost to the pass"
         );
+    }
+
+    /// A book opened and closed with no page turned, inside the wake every pass here runs in:
+    /// each pass keeps the sitting the wake alone measures, as a parse of the whole log does.
+    #[test]
+    fn a_sitting_measured_by_the_wake_outlives_the_passes_run_in_that_wake() {
+        let power = |stamp: &str, name: &str| {
+            format!("{stamp} powerd[1]: I lipc:evts:name={name}, origin=com.lab126.powerd")
+        };
+        let timer = |stamp: &str, what: &str| {
+            format!("{stamp} cvm[5923]: I ReadingTimerController:Information::{what};")
+        };
+        let lines: Vec<String> = vec![
+            power("260807:234236", "outOfScreenSaver"),
+            timer(
+                "260807:234423",
+                "OpenBook,CurrentVersionUsed:0,StoredBookData:null,Title:<private>",
+            ),
+            timer(
+                "260807:234454",
+                "CloseBook,Title:<private>,PageStartPos:YJPosition: AWIDAAAAAAAA:0,\
+                 IntervalTime:31462,IntervalWords:0,CurrentPos:YJPosition: AWIDAAAAAAAA:0,\
+                 EndPos:YJPosition: ASsFAAAAAAAA:457,PosLeft:457,%Left:0.9924",
+            ),
+            page("260807:234800", 7_390_020),
+            page("260807:235000", 7_510_020),
+            power("260807:235800", "goingToScreenSaver"),
+        ];
+        let glanced = |record: &Record| {
+            record
+                .sittings
+                .iter()
+                .find(|s| s.started_at == "2026-08-07T23:44:23")
+                .map(|s| (s.seconds, s.measure))
+        };
+        let batch = |to: usize, from: &str| -> Vec<String> {
+            lines[..to]
+                .iter()
+                .filter(|l| l.as_str() >= from)
+                .cloned()
+                .collect()
+        };
+        // The first pass runs at 23:45, the glance its newest sitting.
+        let mut record = Record::default();
+        record.absorb(&batch(3, ""), "");
+        assert_eq!(glanced(&record), Some((31, Measure::Awake)));
+        // The second at 23:51 reads on from the glance, its batch stating no change of state.
+        let from = record.read_from();
+        assert_eq!(from, "260807:234423");
+        record.absorb(&batch(5, &from), &from);
+        assert_eq!(glanced(&record), Some((31, Measure::Awake)));
+        // The third, past the sleep, reads on from the pages.
+        let from = record.read_from();
+        assert_eq!(from, "260807:234800");
+        record.absorb(&batch(6, &from), &from);
+        let mut whole = Record::default();
+        whole.absorb(&lines, "");
+        let brief = |record: &Record| -> Vec<(String, i64, Measure)> {
+            record
+                .sittings
+                .iter()
+                .map(|s| (s.started_at.clone(), s.seconds, s.measure))
+                .collect()
+        };
+        assert_eq!(brief(&record), brief(&whole));
+        assert_eq!(glanced(&record), Some((31, Measure::Awake)));
     }
 
     /// `absorb` over a batch from the wake, none of the lines before it held,

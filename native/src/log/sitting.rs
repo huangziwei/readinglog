@@ -1215,15 +1215,18 @@ pub fn parse_sittings<'a>(
     events: impl IntoIterator<Item = &'a str>,
     counters: &[(i64, i64, i64)],
 ) -> Vec<Sitting> {
-    parse_restating(events, counters, &[])
+    parse_restating(events, counters, &[], None)
 }
 
 /// [`parse_sittings`] over a batch restating the sittings in `held`: a `held`
 /// row opening at a wake lends its sitting the counter and book the batch lacks.
+/// `awake_at`, where given, is the instant the batch was read from, the Kindle
+/// awake there: a pass going on from the one before.
 pub fn parse_restating<'a>(
     events: impl IntoIterator<Item = &'a str>,
     counters: &[(i64, i64, i64)],
     held: &[Sitting],
+    awake_at: Option<i64>,
 ) -> Vec<Sitting> {
     // [`Awake`] reads the whole stream before the first sitting closes.
     let lines: Vec<&str> = events.into_iter().collect();
@@ -1265,7 +1268,11 @@ pub fn parse_restating<'a>(
         .copied()
         .zip(&timer)
         .filter_map(|(line, timer)| (!timer).then_some(line));
-    let awake = Awake::from_events(changes).witnessed(&read_at);
+    let awake = match awake_at {
+        Some(at) => Awake::from_events_awake_at(at, changes),
+        None => Awake::from_events(changes),
+    }
+    .witnessed(&read_at);
 
     let mut out = Vec::new();
     let mut open: Option<Open> = None;
@@ -3006,13 +3013,55 @@ mod tests {
             start_words: Some(169_950),
             ..Sitting::default()
         }];
-        let out = parse_restating(lines.iter().map(String::as_str), &[], &held);
+        let out = parse_restating(lines.iter().map(String::as_str), &[], &held, None);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].start_counter_ms, Some(18_965_084));
         assert_eq!(out[0].seconds, 320);
         // `alone`: no `held` row, no counter at the wake.
         let alone = parse_sittings(lines.iter().map(String::as_str), &[]);
         assert_eq!(alone[0].measure, Measure::Timed);
+    }
+
+    /// A Colorsoft opening a book and closing it half a minute later, no page turned and no
+    /// counter stated: the Kindle's wake is all that measures the sitting.
+    fn glanced() -> Vec<String> {
+        vec![
+            power("234236", "outOfScreenSaver"),
+            "260807:234423 cvm[5923]: I ReadingTimerController:Information::OpenBook,\
+             CurrentVersionUsed:0,StoredBookData:null,Title:<private>,Asin:<private>;"
+                .to_string(),
+            event("234423", "Reading_Resumed,Reason:64"),
+            "260807:234454 cvm[5923]: I ReadingTimerController:Information::CloseBook,\
+             Title:<private>,Asin:<private>,PageStartPos:YJPosition: AWIDAAAAAAAA:0,\
+             IntervalTime:31462,IntervalWords:0,LogDataReturnCode:0,\
+             BookEndPosition.FromBook:YJPosition: ASsFAAAAAAAA:457,\
+             CurrentPos:YJPosition: AWIDAAAAAAAA:0,EndPos:YJPosition: ASsFAAAAAAAA:457,\
+             PosLeft:457,%Left:0.9924242424242424;"
+                .to_string(),
+        ]
+    }
+
+    /// A pass runs with the Kindle awake, so the wake a sitting stands in is still open at the
+    /// end of its batch: the sitting is measured there as it is once the sleep closes the wake.
+    #[test]
+    fn a_sitting_measured_by_the_wake_stands_before_the_wake_ends() {
+        let open = glanced();
+        let mut closed = glanced();
+        closed.push(power("235800", "goingToScreenSaver"));
+        for lines in [&open, &closed] {
+            let out = parse_sittings(lines.iter().map(String::as_str), &[]);
+            assert_eq!(out.len(), 1, "{out:#?}");
+            assert_eq!(out[0].started_at, "2026-08-07T23:44:23");
+            assert_eq!(out[0].measure, Measure::Awake);
+            assert_eq!(out[0].seconds, 31);
+        }
+        // A batch read from the open, as the next pass reads it: the Kindle was awake there.
+        let from = stamp(&open[1]).expect("a stamped line").abs;
+        let on = parse_restating(open[1..].iter().map(String::as_str), &[], &[], Some(from));
+        assert_eq!(on.len(), 1, "{on:#?}");
+        assert_eq!(on[0].seconds, 31);
+        let unknown = parse_sittings(open[1..].iter().map(String::as_str), &[]);
+        assert!(unknown.is_empty(), "no wake read, none known");
     }
 
     /// `kpp_open` on the day the other lines here stand on.

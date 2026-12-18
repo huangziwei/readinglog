@@ -50,8 +50,12 @@ pub fn is_state_change(line: &str) -> bool {
     POWER_MARKERS.iter().any(|marker| line.contains(marker))
 }
 
+/// The end of a span no change closed: the Kindle awake past the last line read.
+const OPEN: i64 = i64::MAX;
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Awake {
+    /// The `ACTIVE` spans, the last ending at [`OPEN`] where no change closed it.
     spans: Vec<(i64, i64)>,
     asleep: Vec<(i64, i64)>,
     /// The instant of the first change where it is a `State::Idle`, awake ahead of it.
@@ -60,12 +64,24 @@ pub struct Awake {
 
 impl Awake {
     /// `spans` opens at `State::Active` and closes at the next `State::Idle`;
-    /// one left open is dropped. `asleep` is the same walk from `State::Idle`.
+    /// one left open runs on to [`OPEN`]. `asleep` is the same walk from `State::Idle`.
     /// Both families at once, in the order they happened: where both write,
     /// they state the same move within the second, and the first of the two
     /// opens or closes; where one is silent — `fastmetrics` stopped, or not yet
     /// started at a boot — the other states every move alone.
     pub fn from_events<'a>(events: impl IntoIterator<Item = &'a str>) -> Self {
+        Self::walk(events, None)
+    }
+
+    /// [`Self::from_events`] over a stream the Kindle was awake at the start of, at `at`: a span
+    /// opens there and closes at the first `State::Idle`, and no `lead` is read.
+    pub fn from_events_awake_at<'a>(at: i64, events: impl IntoIterator<Item = &'a str>) -> Self {
+        Self::walk(events, Some(at))
+    }
+
+    /// The walk [`Self::from_events`] and [`Self::from_events_awake_at`] share, a span open at
+    /// `awake_at` ahead of every change.
+    fn walk<'a>(events: impl IntoIterator<Item = &'a str>, awake_at: Option<i64>) -> Self {
         let mut changes: Vec<(i64, State)> = events
             .into_iter()
             .filter_map(|line| Some((stamp(line)?.abs, change(line)?)))
@@ -74,11 +90,14 @@ impl Awake {
 
         let mut spans = Vec::new();
         let mut asleep = Vec::new();
-        let mut wake_at: Option<i64> = None;
+        let mut wake_at: Option<i64> = awake_at;
         let mut slept_at: Option<i64> = None;
-        let lead = changes
-            .first()
-            .and_then(|(at, state)| (*state == State::Idle).then_some(*at));
+        let lead = match awake_at {
+            Some(_) => None,
+            None => changes
+                .first()
+                .and_then(|(at, state)| (*state == State::Idle).then_some(*at)),
+        };
         for (at, state) in &changes {
             match state {
                 State::Active => {
@@ -98,6 +117,9 @@ impl Awake {
                     slept_at = slept_at.or(Some(*at));
                 }
             }
+        }
+        if let Some(from) = wake_at {
+            spans.push((from, OPEN));
         }
         spans.sort_unstable();
         asleep.sort_unstable();
@@ -329,9 +351,36 @@ mod tests {
     }
 
     #[test]
-    fn a_span_still_open_at_the_end_of_the_batch_is_dropped() {
+    fn a_span_still_open_at_the_end_of_the_batch_runs_on_past_it() {
+        // `ACTIVE` at 11:19:00 and nothing after: the Kindle a pass reads on is awake.
         let a = Awake::from_events([METRICS[0]]);
-        assert!(a.is_empty());
+        assert!(!a.is_empty());
+        assert_eq!(a.between(at("260814:112000"), at("260814:114000")), 20 * 60);
+        assert_eq!(a.between(at("260814:110000"), at("260814:113000")), 11 * 60);
+        let read = a.witnessed(&[at("260814:112000")]);
+        assert_eq!(read.between(at("260814:112000"), at("260814:112031")), 31);
+    }
+
+    #[test]
+    fn a_stream_awake_at_its_start_spans_from_there() {
+        // A pass reading on from 11:10:00, its sleep at 11:35:00.
+        let sleep = [event("260814:113500", "goingToScreenSaver")];
+        let a = Awake::from_events_awake_at(at("260814:111000"), sleep.iter().map(String::as_str))
+            .witnessed(&[at("260814:112000")]);
+        assert_eq!(a.between(at("260814:110000"), at("260814:114000")), 25 * 60);
+        // No change at all: awake from 11:10:00 on.
+        let still = Awake::from_events_awake_at(
+            at("260814:111000"),
+            ["260814:112000 cvm[1]: I something else"],
+        );
+        assert_eq!(
+            still.between(at("260814:110000"), at("260814:114000")),
+            30 * 60
+        );
+        assert_eq!(
+            still.bound(at("260814:110000"), at("260814:114000")),
+            40 * 60
+        );
     }
 
     #[test]
