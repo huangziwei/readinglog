@@ -15,15 +15,6 @@ pub const POWER_MARKERS: [&str; 4] = [
     "lipc:evts:name=suspending, origin=com.lab126.powerd",
 ];
 
-/// Which family of line stated a power change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Family {
-    /// `ereader_powerd_state_change`, naming both ends of the move.
-    Metric,
-    /// The LIPC event `powerd` fires as it makes the same move.
-    Event,
-}
-
 /// Whether a power change left the Kindle awake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -34,22 +25,22 @@ enum State {
 /// Read a line as a change into or out of `ACTIVE`.
 /// `ereader_powerd_state_change` states both ends of a move, read on both;
 /// `outOfScreenSaver` opens a span, `goingToScreenSaver`/`suspending` close.
-fn change(line: &str) -> Option<(Family, State)> {
+fn change(line: &str) -> Option<State> {
     if line.contains(POWER_MARKERS[0]) {
         return match (
             field_text(line, "curr_state").is_some_and(|s| s == "ACTIVE"),
             field_text(line, "prev_state").is_some_and(|s| s == "ACTIVE"),
         ) {
-            (true, _) => Some((Family::Metric, State::Active)),
-            (_, true) => Some((Family::Metric, State::Idle)),
+            (true, _) => Some(State::Active),
+            (_, true) => Some(State::Idle),
             _ => None,
         };
     }
     if line.contains(POWER_MARKERS[1]) {
-        return Some((Family::Event, State::Active));
+        return Some(State::Active);
     }
     if POWER_MARKERS[2..].iter().any(|m| line.contains(m)) {
-        return Some((Family::Event, State::Idle));
+        return Some(State::Idle);
     }
     None
 }
@@ -70,29 +61,25 @@ pub struct Awake {
 impl Awake {
     /// `spans` opens at `State::Active` and closes at the next `State::Idle`;
     /// one left open is dropped. `asleep` is the same walk from `State::Idle`.
-    /// One `Family` at a time.
+    /// Both families at once, in the order they happened: where both write,
+    /// they state the same move within the second, and the first of the two
+    /// opens or closes; where one is silent — `fastmetrics` stopped, or not yet
+    /// started at a boot — the other states every move alone.
     pub fn from_events<'a>(events: impl IntoIterator<Item = &'a str>) -> Self {
-        let changes: Vec<(Family, i64, State)> = events
+        let mut changes: Vec<(i64, State)> = events
             .into_iter()
-            .filter_map(|line| {
-                let (family, state) = change(line)?;
-                Some((family, stamp(line)?.abs, state))
-            })
+            .filter_map(|line| Some((stamp(line)?.abs, change(line)?)))
             .collect();
-        let family = match changes.iter().any(|(f, ..)| *f == Family::Metric) {
-            true => Family::Metric,
-            false => Family::Event,
-        };
+        changes.sort_by_key(|(at, _)| *at);
 
         let mut spans = Vec::new();
         let mut asleep = Vec::new();
         let mut wake_at: Option<i64> = None;
         let mut slept_at: Option<i64> = None;
-        let mut ours = changes.iter().filter(|(f, ..)| *f == family).peekable();
-        let lead = ours
-            .peek()
-            .and_then(|(_, at, state)| (*state == State::Idle).then_some(*at));
-        for (_, at, state) in ours {
+        let lead = changes
+            .first()
+            .and_then(|(at, state)| (*state == State::Idle).then_some(*at));
+        for (at, state) in &changes {
             match state {
                 State::Active => {
                     if let Some(from) = slept_at.take()
@@ -315,6 +302,24 @@ mod tests {
         let both: Vec<&str> = METRICS.iter().chain(EVENTS.iter()).copied().collect();
         let a = Awake::from_events(both);
         assert_eq!(a.between(at("260814:000000"), at("260814:235959")), 16 * 60);
+    }
+
+    #[test]
+    fn a_family_gone_quiet_leaves_the_other_stating_every_move() {
+        // `fastmetrics` states the morning's span and then stops; `powerd` goes on through the
+        // evening's, 20:00:00 to 20:30:00, and the sleep between.
+        let mut lines: Vec<String> = METRICS.iter().map(|m| m.to_string()).collect();
+        lines.extend(EVENTS.iter().map(|e| e.to_string()));
+        lines.push(event("260814:200000", "outOfScreenSaver"));
+        lines.push(event("260814:203000", "goingToScreenSaver"));
+        lines.sort();
+        let a = read(&lines);
+        assert_eq!(
+            a.between(at("260814:000000"), at("260814:235959")),
+            (16 + 30) * 60
+        );
+        assert_eq!(a.bound(at("260814:113000"), at("260814:201000")), 15 * 60);
+        assert!(a.slept_after(at("260814:113000"), at("260814:201000")));
     }
 
     #[test]

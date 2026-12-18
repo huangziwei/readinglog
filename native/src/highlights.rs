@@ -829,8 +829,9 @@ fn titles(books: &[record::Book]) -> HashMap<String, Option<usize>> {
     out
 }
 
-/// `stem_of`: a book file's path with its directory and its last suffix cut.
-fn stem_of(location: &str) -> &str {
+/// `stem_of`: a book file's path with its directory and its last suffix cut, which is how the
+/// `.sdr` beside the file is named.
+pub(crate) fn stem_of(location: &str) -> &str {
     let name = location.rsplit('/').next().unwrap_or(location);
     match name.rsplit_once('.') {
         Some((stem, _)) => stem,

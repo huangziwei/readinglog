@@ -1,6 +1,7 @@
 //! Where the log lines are on the Kindle. [`LIVE_LOG`] holds the sitting in
 //! progress, [`LOG_DIR`] its rotated chunks, [`DUMP_DIR`] the daily snapshots.
-//! [`collect_from`] reads all three and de-duplicates.
+//! [`collect_from`] reads all three and de-duplicates, a metric record written
+//! over several lines read as one.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -198,7 +199,9 @@ fn scan(path: &Path, watermark: &str, lines: &mut BTreeSet<String>) -> Option<To
 
 /// Insert every marker line `src` holds at or after `watermark`, and answer
 /// with how many. At or after, not past: `watermark` is the first line
-/// re-read. `None` where `src` gave up no bytes at all.
+/// re-read. A metric record written over several lines is one line here, its
+/// body lines joined onto its head as [`super::metric::opens`] says. `None`
+/// where `src` gave up no bytes at all.
 fn take_events(
     mut src: impl BufRead,
     watermark: &str,
@@ -210,6 +213,8 @@ fn take_events(
     };
     let mut raw = Vec::new();
     let mut any = false;
+    // `open`: a kept metric head, its body lines still being joined onto it.
+    let mut open: Option<String> = None;
     loop {
         match read_line(&mut src, &mut raw) {
             Ok(true) => any = true,
@@ -221,9 +226,31 @@ fn take_events(
         }
         // `raw` carries bytes that are not UTF-8.
         let line = String::from_utf8_lossy(&raw);
+        if let Some(mut head) = open.take() {
+            if let Some(body) = super::line::continued(&line) {
+                join(&mut head, body);
+                // `]` closes the record.
+                match body.starts_with(']') {
+                    true => keep(head, lines, &mut took),
+                    false => open = Some(head),
+                }
+                continue;
+            }
+            // One process's lines reach syslog in the order written, and another's can fall
+            // between them: the record's own process writing again, or another record opening,
+            // ends it, whole or not.
+            match writer(&line) == writer(&head) || super::metric::opens(&line) {
+                true => keep(head, lines, &mut took),
+                false => open = Some(head),
+            }
+        }
         // `family` is the whole cost of this loop: three probes over a line
         // that carries no marker, not all thirteen.
         if super::family(&line).is_none() {
+            continue;
+        }
+        // A body line of a record not kept: what it carries is that record's.
+        if super::line::continued(&line).is_some() {
             continue;
         }
         // A line `line_stamp` cannot read is kept.
@@ -233,10 +260,37 @@ fn take_events(
         {
             continue;
         }
+        if super::metric::opens(&line) {
+            open = Some(line.into_owned());
+            continue;
+        }
         took.kept += 1;
         lines.insert(line.into_owned());
     }
+    if let Some(head) = open {
+        keep(head, lines, &mut took);
+    }
     any.then_some(took)
+}
+
+/// The process a line names past its stamp, `fastmetrics[6769]:` and the like.
+fn writer(line: &str) -> Option<&str> {
+    line.split(' ').nth(1)
+}
+
+/// `body` onto `head` past one space, the line 5.18 writes the record as; a record past
+/// [`LINE_CAP`] takes no more.
+fn join(head: &mut String, body: &str) {
+    if head.len() + 1 + body.len() <= LINE_CAP {
+        head.push(' ');
+        head.push_str(body);
+    }
+}
+
+/// `line` into `lines`, counted in `took`.
+fn keep(line: String, lines: &mut BTreeSet<String>, took: &mut Took) {
+    took.kept += 1;
+    lines.insert(line);
 }
 
 /// One line of `src` into `raw`, without its ending, answering whether there
@@ -315,6 +369,117 @@ mod tests {
         out.clear();
         assert_eq!(took(&text, "260807:110000", &mut out), 1);
         assert_eq!(Vec::from_iter(out), vec![LATER.to_string()]);
+    }
+
+    /// A turn as 5.20 writes it, a line for the head and one for each line of its styled body.
+    const TURN_LINES: &str = "261111:103650.178 fastmetrics[6769]: D fastmetrics:KindleFastMetricsPublisher:[50308.943463]: Emitting a new record. SchemaName[ereader_book_page_turn], Fields[{
+261111:103650.178 \t\"action_id\" : \"NextPageTurnWithSWIPE\",
+261111:103650.178 \t\"book_format\" : \"YJ Reflowable\",
+261111:103650.178 \t\"failure_key\" : \"NextPageTurn.SUCCESS\"
+261111:103650.179 }
+261111:103650.179 ]. :";
+
+    /// [`TURN_LINES`] as one line, which is what 5.18 writes and 5.19 mostly does.
+    const TURN: &str = "261111:103650.178 fastmetrics[6769]: D fastmetrics:KindleFastMetricsPublisher:[50308.943463]: Emitting a new record. SchemaName[ereader_book_page_turn], Fields[{ \t\"action_id\" : \"NextPageTurnWithSWIPE\", \t\"book_format\" : \"YJ Reflowable\", \t\"failure_key\" : \"NextPageTurn.SUCCESS\" } ]. :";
+
+    /// A page, then the latency record naming its book, each over lines, around a timer line.
+    const PAGE_LINES: &str = "261215:173135.010 fastmetrics[6769]: D fastmetrics:KindleFastMetricsPublisher:[1.0]: Emitting a new record. SchemaName[ereader_book_consume_content], Fields[{
+261215:173135.010 \t\"context\" : \"Book:Reading:MainContent\",
+261215:173135.010 \t\"end_position\" : 4650,
+261215:173135.010 \t\"span_type\" : \"Text\",
+261215:173135.010 \t\"start_position\" : 3040,
+261215:173135.010 \t\"words_count\" : 304
+261215:173135.010 }
+261215:173135.010 ]. :
+261215:173135.200 java[6690]: I ReadingTimerController:Information::Handling Reading event :1: reason :1
+261215:173135.300 fastmetrics[6769]: D fastmetrics:KindleFastMetricsPublisher:[1.3]: Emitting a new record. SchemaName[ereader_reader_page_turn_latency_ops], Fields[{
+261215:173135.300 \t\"action\" : \"PageTurnTotalTime\",
+261215:173135.300 \t\"cde_key\" : \"B00OKPCRLG\",
+261215:173135.300 \t\"latency\" : 732
+261215:173135.300 }
+261215:173135.300 ]. :";
+
+    #[test]
+    fn a_record_written_over_lines_is_read_as_the_one_line_5_18_writes() {
+        let mut out = BTreeSet::new();
+        assert_eq!(took(TURN_LINES, "", &mut out), 1);
+        assert_eq!(Vec::from_iter(out), vec![TURN.to_string()]);
+        assert_eq!(
+            super::super::metric::metric(TURN),
+            Some(super::super::metric::Metric::Forward)
+        );
+
+        let mut out = BTreeSet::new();
+        assert_eq!(took(PAGE_LINES, "", &mut out), 3);
+        let held: Vec<&String> = out.iter().collect();
+        assert_eq!(
+            super::super::metric::metric(held[0]),
+            Some(super::super::metric::Metric::Page {
+                words: 304,
+                start: 3040,
+                end: 4650,
+            })
+        );
+        assert!(super::super::is_timer(held[1]));
+        assert_eq!(super::super::metric::cde_key(held[2]), Some("B00OKPCRLG"));
+    }
+
+    #[test]
+    fn a_body_line_is_never_read_as_a_line_of_its_own() {
+        // A record no marker names, its body naming the timer's class, and a body line opening
+        // the file with no head above it.
+        let text = "261116:060541.700 \t\"count\" : 1
+261116:060541.743 fastmetrics[9462]: D fastmetrics:KindleFastMetricsPublisher:[64.6]: Emitting a new record. SchemaName[java_deprecation_monitor], Fields[{
+261116:060541.743 \t\"java_class_or_window_name\" : \"ebook.booklet.reader.plugin.timer.ReadingTimerController=f;\"
+261116:060541.743 }
+261116:060541.743 ]. :";
+        let mut out = BTreeSet::new();
+        assert_eq!(took(text, "", &mut out), 0, "{out:?}");
+    }
+
+    #[test]
+    fn a_line_another_process_writes_between_a_record_s_lines_leaves_it_whole() {
+        let power = "261111:103650.178 powerd[2591]: I lipc:evts:name=goingToScreenSaver, origin=com.lab126.powerd, fparam=2:Event sent";
+        let kernel = "261111:103650.178 kernel: [50308.9] hwtcon: update";
+        let lines: Vec<&str> = TURN_LINES.lines().collect();
+        let mut text = vec![lines[0], lines[1], power, kernel];
+        text.extend(&lines[2..]);
+        let mut out = BTreeSet::new();
+        assert_eq!(took(&text.join("\n"), "", &mut out), 2);
+        assert_eq!(
+            Vec::from_iter(out),
+            vec![TURN.to_string(), power.to_string()]
+        );
+    }
+
+    #[test]
+    fn a_record_its_own_process_cuts_short_keeps_what_came_before_it() {
+        let next = "261111:103650.300 fastmetrics[6769]: I fastmetrics:publisher:queue drained";
+        let lines: Vec<&str> = TURN_LINES.lines().collect();
+        let text = [lines[0], lines[1], next, lines[2]].join("\n");
+        let mut out = BTreeSet::new();
+        assert_eq!(took(&text, "", &mut out), 1);
+        assert_eq!(
+            Vec::from_iter(out),
+            vec![format!("{} {}", lines[0], &lines[1][18..])]
+        );
+    }
+
+    #[test]
+    fn a_record_the_file_ends_inside_is_kept_as_far_as_it_goes() {
+        let lines: Vec<&str> = TURN_LINES.lines().collect();
+        let mut out = BTreeSet::new();
+        assert_eq!(took(&lines[..2].join("\n"), "", &mut out), 1);
+        assert_eq!(
+            super::super::metric::metric(out.first().expect("the record")),
+            Some(super::super::metric::Metric::Forward)
+        );
+    }
+
+    #[test]
+    fn a_record_under_the_watermark_goes_with_its_body() {
+        let mut out = BTreeSet::new();
+        assert_eq!(took(TURN_LINES, "261111:103651", &mut out), 0, "{out:?}");
     }
 
     #[test]

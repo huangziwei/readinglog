@@ -211,13 +211,70 @@ gzipped() {
     head -c 2 "$1" 2>/dev/null | grep -qaF -f "$WORK/magic"
 }
 
+# $AFTER has grep write the $BODY_LINES lines after each marker line too, a
+# record's body among them, where this grep takes -A; where it does not, a
+# record written over several lines comes out as its head alone.
+BODY_LINES=24
+AFTER=
+if echo x | grep -A 1 x >/dev/null 2>&1; then
+    AFTER="-A $BODY_LINES"
+fi
+
+# join_records reads grep's marker lines and the lines after them, and writes
+# the marker lines alone. A metric record written over several lines, its head
+# ending at `Fields[{` and each line under it stamped and opening on its
+# indentation, `}` or `]`, is one line, its lines joined onto the head with one
+# space: the line 5.18 writes, and the line the app reads. Another process's
+# line can fall between a record's lines; its own process writing again, or
+# another record opening, ends it. A body line of a record not kept, a line
+# grep wrote after a marker line, and `--` are dropped.
+join_records() {
+    awk -v markers="$WORK/markers" '
+        BEGIN { while ((getline m < markers) > 0) if (m != "") mark[++n] = m }
+        function marked(line,   i) {
+            for (i = 1; i <= n; i++) if (index(line, mark[i])) return 1
+            return 0
+        }
+        # body answers where a body line opens past its stamp, and 0 for any
+        # other line.
+        function body(line,   k, c) {
+            if (line !~ /^[0-9][0-9][0-9][0-9][0-9][0-9]:[0-9][0-9][0-9][0-9][0-9][0-9]/) return 0
+            k = 14
+            if (substr(line, k, 1) == ".") {
+                k++
+                while (substr(line, k, 1) ~ /[0-9]/) k++
+            }
+            if (substr(line, k, 1) != " ") return 0
+            c = substr(line, k + 1, 1)
+            if (c == " " || c == "\t" || c == "}" || c == "]") return k + 1
+            return 0
+        }
+        {
+            at = body($0)
+            opens = $0 ~ /Fields\[\{[[:space:]]*$/
+            if (open != "") {
+                if (at) {
+                    open = open " " substr($0, at)
+                    if (substr($0, at, 1) == "]") { print open; open = "" }
+                    next
+                }
+                if ($2 == writer || opens) { print open; open = "" }
+            }
+            if (at || !marked($0)) next
+            if (opens) { open = $0; writer = $2; next }
+            print
+        }
+        END { if (open != "") print open }
+    '
+}
+
 # keep_markers writes the $WORK/markers lines of $1 to standard output, through
-# `gzip -dc` where gzipped answers yes.
+# `gzip -dc` where gzipped answers yes, each record joined by join_records.
 keep_markers() {
     if gzipped "$1"; then
-        gzip -dc "$1" 2>/dev/null | grep -aF -f "$WORK/markers"
+        gzip -dc "$1" 2>/dev/null | grep -aF $AFTER -f "$WORK/markers" | join_records
     else
-        grep -aF -f "$WORK/markers" -- "$1" 2>/dev/null
+        grep -aF $AFTER -f "$WORK/markers" -- "$1" 2>/dev/null | join_records
     fi
 }
 
@@ -384,6 +441,13 @@ esac
     echo "               ${TZ_VAR:-no tzVar}, POSIX footer $(footer "$TZ_FILE")"
     echo
     echo "markers.log    $MARKER_LINES lines, off $LIVE live, $CHUNKS chunks, $DUMPS dumps"
+    if [ -z "$AFTER" ]; then
+        echo "               grep here takes no -A: a record written over several"
+        echo "               lines is its head alone"
+    fi
+    records=$(held "$WORK/e/markers.log" 'Fields[{')
+    short=$(grep -aF 'Fields[{' "$WORK/e/markers.log" 2>/dev/null | grep -avc '\]\. :$')
+    echo "               $records metric records, $((short)) of them ending short of ]. :"
     echo "catalog.tsv    $(lines "$WORK/e/catalog.tsv") rows from ${CATALOG:-nowhere}"
     echo "catalog-types  type, rows, rows with no key, rows naming a file:"
     sed 's/^/    /' "$WORK/e/catalog-types.tsv" 2>/dev/null
@@ -431,6 +495,10 @@ esac
     echo "markers.log lines sharing a second are alphabetical, not as written:"
     echo "    CloseBook lands ahead of PreviousPage. Anything reading two lines"
     echo "    in order must group by second first."
+    echo
+    echo "A metric record written over several lines — 5.20 writes every one"
+    echo "    so, a field a line — is one line of markers.log: its lines joined"
+    echo "    onto its head with one space, as the app joins them."
     echo
     echo "markers.log holds the log lines carrying one of these and no others,"
     echo "with the lines of markers.log each one accounts for. A marker reading 0"

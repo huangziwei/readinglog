@@ -1059,7 +1059,9 @@ impl Record {
     }
 
     /// `recover` identifies reading the library cannot: `sidecars` against
-    /// [`Self::end_positions_by_counter`].
+    /// [`Self::end_positions_by_counter`]. A sidecar whose file is a library book's own file names
+    /// that book, and its end position is linked to the book's extent, a file-name book a stored
+    /// pairing made for it given up.
     pub fn recover(&mut self, sidecars: &[sidecar::Counter]) -> usize {
         // `self.pairs` loses each pairing whose extent a book carries under another key.
         if !self.pairs.is_empty() {
@@ -1083,9 +1085,19 @@ impl Record {
                 .collect();
             self.pairs.retain(|held| !drop.contains(held));
         }
-        // `sidecars`, empty, leaves nothing to identify and nothing to drop.
+        let mut identified = 0;
+        for (extent, file) in self.pairs.clone() {
+            let Some(to) = self.own_file(&file, extent) else {
+                continue;
+            };
+            self.give_up(extent, IdentifiedBy::Clippings);
+            self.pairs.retain(|(e, f)| !(*e == extent && *f == file));
+            self.link_ends(extent, to);
+            identified += 1;
+        }
+        // `sidecars`, empty, leaves nothing more to identify.
         if sidecars.is_empty() {
-            return 0;
+            return identified;
         }
         // `end_positions`: the end positions each counter pair was ever stated for.
         let end_positions = self.end_positions_by_counter();
@@ -1102,13 +1114,17 @@ impl Record {
             };
             claims.push((self.extent_of(*end_position), &card.file));
         }
-        let mut identified = 0;
         for (i, &(extent, file)) in claims.iter().enumerate() {
             let contested = claims
                 .iter()
                 .enumerate()
                 .any(|(j, &(e, f))| j != i && (e == extent || f == file));
             if contested || self.slot_for(extent, None).is_some() {
+                continue;
+            }
+            if let Some(to) = self.own_file(file, extent) {
+                self.link_ends(extent, to);
+                identified += 1;
                 continue;
             }
             self.learn_pair(extent, file);
@@ -1338,6 +1354,39 @@ impl Record {
                 })
             })
             .collect()
+    }
+
+    /// `own_file`: the extent of the library's book whose own file `file` names — its `location`,
+    /// directory and last suffix cut, which is how the `.sdr` beside it is named — where exactly
+    /// one book's is and that extent is not `extent`.
+    fn own_file(&self, file: &str, extent: i64) -> Option<i64> {
+        let mut found = self.books.iter().filter(|b| {
+            b.identified_by == IdentifiedBy::Library
+                && b.extent > 0
+                && !b.location.is_empty()
+                && crate::highlights::stem_of(&b.location) == file
+        });
+        let book = found.next()?;
+        (found.next().is_none() && book.extent != extent).then_some(book.extent)
+    }
+
+    /// `link_ends` holds every end position reaching `extent` as naming `to`, as a
+    /// `BookEndPosition.FromBook` stating `to` would.
+    fn link_ends(&mut self, extent: i64, to: i64) {
+        let mut reaching: Vec<i64> = self
+            .sittings
+            .iter()
+            .map(|s| s.end_position)
+            .chain(self.counters.iter().map(|(ep, ..)| *ep))
+            .chain(self.ends.iter().map(|(ep, _)| *ep))
+            .filter(|ep| self.extent_of(*ep) == extent)
+            .collect();
+        reaching.sort_unstable();
+        reaching.dedup();
+        for ep in reaching {
+            self.learn_end(ep, to);
+        }
+        self.sort_ends();
     }
 
     /// `keyed_by_name`: the book whose `cde_key` `file` contains, where exactly one does and it
@@ -4313,6 +4362,70 @@ m	260911:115340	7200
                 .title,
             "Another Book_B00OKPCRLG"
         );
+    }
+
+    /// `beside`: a library row for a book whose `p_contentSize` is `extent` and whose own file
+    /// is `file`, with a suffix.
+    fn beside(extent: i64, file: &str) -> library::Book {
+        let mut book = listed(extent, "B00OKPCRLG", "The Jewish Study Bible", 12.0);
+        book.location = format!("/mnt/us/documents/Downloads/Items01/{file}.kfx");
+        book
+    }
+
+    #[test]
+    fn a_sidecar_beside_a_library_book_names_that_book() {
+        let mut record = read_but_unidentified();
+        // `148_396`: the extent the library states, `148_207` the end position the timer does.
+        record.remember(&[beside(148_396, "The Jewish Study Bible_B00OKPCRLG")]);
+        let identified =
+            record.recover(&[card("The Jewish Study Bible_B00OKPCRLG", 7_431_463, 49_712)]);
+        assert_eq!(identified, 1);
+        assert_eq!(record.extent_of(148_207), 148_396);
+        let book = record
+            .book_for(record.extent_of(148_207), None)
+            .expect("the library's book");
+        assert_eq!(book.title, "The Jewish Study Bible");
+        assert!(!book.thumbnail.is_empty(), "the cover comes with it");
+        assert_eq!(record.books.len(), 1, "no file-name book");
+        assert!(record.pairs.is_empty());
+    }
+
+    #[test]
+    fn a_file_name_book_the_library_s_own_file_names_is_given_up() {
+        let dir = scratch("own-file");
+        let mut record = read_but_unidentified();
+        let file = "The Jewish Study Bible_B00OKPCRLG";
+        assert_eq!(record.recover(&[card(file, 7_431_463, 49_712)]), 1);
+        assert_eq!(record.book_for(148_207, None).expect("a book").title, file);
+        // The book downloaded again, and listed: a sidecar no longer asked about states nothing.
+        record.remember(&[beside(148_396, file)]);
+        assert_eq!(record.recover(&[]), 1);
+        assert_eq!(record.books.len(), 1);
+        assert!(record.pairs.is_empty());
+        assert_eq!(
+            record
+                .book_for(record.extent_of(148_207), None)
+                .expect("a book")
+                .title,
+            "The Jewish Study Bible"
+        );
+        assert_eq!(record.recover(&[]), 0, "a second pass finds nothing");
+        record.save(&dir).expect("a written record");
+        assert_eq!(Record::load(&dir).extent_of(148_207), 148_396);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_two_library_books_share_names_neither() {
+        let mut record = read_but_unidentified();
+        let file = "The Jewish Study Bible_B00OKPCRLG";
+        let mut other = beside(160_000, file);
+        other.cde_key = "B00OTHER00".into();
+        other.location = format!("/mnt/us/documents/{file}.azw3");
+        record.remember(&[beside(148_396, file), other]);
+        assert_eq!(record.recover(&[card(file, 7_431_463, 49_712)]), 1);
+        assert_eq!(record.extent_of(148_207), 148_207);
+        assert_eq!(record.book_for(148_207, None).expect("a book").title, file);
     }
 
     #[test]

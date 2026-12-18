@@ -42,12 +42,13 @@ const LIPC: &str = "lipc:evts:name=";
 
 /// Which family of marker a line carries, and so what is worth reading off it.
 /// The three groups come from three processes and no line of a real log
-/// carries two.
+/// carries two; a metric record's body may name the timer's class, and its
+/// head is what it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
-    /// `ReadingTimerController`, off `cvm`: the reading counter, the book's
-    /// positions, the chapter boundaries. Every payload reader wants one of
-    /// these and nothing else.
+    /// `ReadingTimerController`, off the JVM — `cvm` through 5.18, `java` from
+    /// 5.19: the reading counter, the book's positions, the chapter
+    /// boundaries. Every payload reader wants one of these and nothing else.
     Timer,
     /// `fastmetrics`' `SchemaName[ereader_…]` metrics: the page and its words,
     /// the turn, and on the stacks that state it the book's `cde_key`.
@@ -61,7 +62,7 @@ pub enum Family {
 /// probes stand ahead of the exact thirteen, which matters: this runs on every
 /// line of every log file a launch opens.
 pub fn family(line: &str) -> Option<Family> {
-    if line.contains(line::TIMER_MARKER) {
+    if is_timer(line) {
         return Some(Family::Timer);
     }
     if line.contains(EREADER) {
@@ -76,11 +77,12 @@ pub fn family(line: &str) -> Option<Family> {
     None
 }
 
-/// Whether `line` is a reading-timer line, in one search. Sound only over a
-/// stream [`family`] has filtered, where there is no lookalike left to
+/// Whether `line` is a reading-timer line: one search, and a second only over
+/// a line naming the timer, which a metric record's body may. Sound only over
+/// a stream [`family`] has filtered, where there is no lookalike left to
 /// refuse and every other reader tests its own markers.
 pub fn is_timer(line: &str) -> bool {
-    line.contains(line::TIMER_MARKER)
+    line.contains(line::TIMER_MARKER) && !line.contains(metric::SCHEMA)
 }
 
 #[cfg(test)]
@@ -125,6 +127,19 @@ mod tests {
             ),
             Some(Family::Power)
         );
+    }
+
+    /// A metric record's body joined onto its head may name the timer's class.
+    #[test]
+    fn a_metric_whose_body_names_the_timer_is_a_metric() {
+        let joined = "261116:060541.743 fastmetrics[1]: D Emitting a new record. \
+                      SchemaName[ereader_reader_latency_ops], Fields[{ \t\"java_class_or_window_name\" \
+                      : \"ebook.booklet.reader.plugin.timer.ReadingTimerController=f\" } ]. :";
+        assert_eq!(family(joined), Some(Family::Metric));
+        assert!(!is_timer(joined));
+        assert!(is_timer(
+            "261116:060507.233 java[7970]: I ReadingTimerController:Information::OpenBook,"
+        ));
     }
 
     #[test]

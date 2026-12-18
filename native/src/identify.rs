@@ -80,7 +80,7 @@ pub fn walk(documents: &Path, counters: bool, rosters: Option<&Path>) -> sidecar
 
 /// The rules an identifying pass reads its sources under. A `g` row an older build
 /// wrote states a lower number, and the sources are asked again.
-pub const IDENTIFY_RULES: u32 = 1;
+pub const IDENTIFY_RULES: u32 = 2;
 
 /// What the sources stand at. [`Sources`] carries what this pass reads
 /// and nothing else: a pass finding the same again writes nothing new.

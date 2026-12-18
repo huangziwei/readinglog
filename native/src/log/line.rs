@@ -55,6 +55,34 @@ pub fn line_stamp(line: &str) -> Option<&str> {
     stamp(line).map(|_| &line[..13])
 }
 
+/// What `line` carries past its stamp where it is a body line: one of the lines a record written
+/// over several lines continues on. syslog stamps each such line and names a process on the head
+/// alone, so a body line is the `YYMMDD:HHMMSS`, the milliseconds 5.19 and later stamp, one space,
+/// and the record's own text, opening on its indentation, `}` or `]`. Read off the bytes,
+/// allocating nothing.
+pub fn continued(line: &str) -> Option<&str> {
+    let b = line.as_bytes();
+    let digits = |from: usize, to: usize| {
+        b.get(from..to)
+            .is_some_and(|d| d.iter().all(u8::is_ascii_digit))
+    };
+    if b.get(6) != Some(&b':') || !digits(0, 6) || !digits(7, 13) {
+        return None;
+    }
+    let mut at = 13;
+    if b.get(at) == Some(&b'.') {
+        at += 1;
+        while b.get(at).is_some_and(u8::is_ascii_digit) {
+            at += 1;
+        }
+    }
+    if b.get(at) != Some(&b' ') {
+        return None;
+    }
+    let body = &line[at + 1..];
+    matches!(body.as_bytes().first(), Some(b' ' | b'\t' | b'}' | b']')).then_some(body)
+}
+
 /// `YYYY-MM-DDTHH:MM:SS` back to the `YYMMDD:HHMMSS` a syslog line starts with.
 pub fn log_stamp(iso: &str) -> Option<String> {
     let b = iso.as_bytes();
@@ -420,6 +448,26 @@ mod tests {
         assert_eq!(line_stamp(PAGE), Some("260807:101501"));
         // And back again, through the shape a line carries.
         assert_eq!(stamp(&format!("{} x", log_stamp(&m.at).unwrap())), Some(m));
+    }
+
+    #[test]
+    fn a_body_line_is_a_stamp_and_the_text_after_a_newline() {
+        // 5.20, the milliseconds stamped, and 5.18, not.
+        assert_eq!(
+            continued("261116:060541.743 \t\"words_count\" : 304,"),
+            Some("\t\"words_count\" : 304,")
+        );
+        assert_eq!(continued("260828:001227 }"), Some("}"));
+        assert_eq!(continued("261116:060541.743 ]. :"), Some("]. :"));
+        // A line naming its process, a line naming nothing, and no stamp at all.
+        assert_eq!(continued(PAGE), None);
+        assert_eq!(
+            continued("261215:173131.082 java[6690]: \tat com.amazon.ebook.X.a(X.java:87)"),
+            None
+        );
+        assert_eq!(continued("261116:060541.743 "), None);
+        assert_eq!(continued("\t\"words_count\" : 304,"), None);
+        assert_eq!(continued("261116:0605 }"), None);
     }
 
     #[test]
