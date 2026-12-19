@@ -9,10 +9,11 @@ use super::line::{field_num, field_text};
 pub const SCHEMA: &str = "SchemaName[ereader_";
 
 /// Where a metric head stops when its body is written on lines of its own. The body is a styled
-/// JSON object, `{`, a field a line, `}`, and the record closes on `]. :`. 5.18 mostly writes the
-/// newlines as spaces, a record a line; 5.20 gives every line of every record a syslog line of its
-/// own, and 5.18 and 5.19 do now and then. [`opens`] answers for the head, and `source` joins each
-/// line [`super::line::continued`] reads onto it with one space, which is the line 5.18 writes.
+/// JSON object, `{`, a field a line, `}`, and the record closes on `]. :` through 5.19 and on
+/// `].` from 5.20. 5.18 mostly writes the newlines as spaces, a record a line; 5.20 gives every
+/// line of every record a syslog line of its own, and 5.18 and 5.19 do now and then. [`opens`]
+/// answers for the head, and `source` joins each line [`super::line::continued`] reads onto it
+/// with one space, which is the line 5.18 writes.
 const OPEN: &str = "Fields[{";
 
 /// Whether `line` is a metric head whose body follows on lines of its own.

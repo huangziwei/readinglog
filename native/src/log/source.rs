@@ -1,7 +1,6 @@
-//! Where the log lines are on the Kindle. [`LIVE_LOG`] holds the sitting in
-//! progress, [`LOG_DIR`] its rotated chunks, [`DUMP_DIR`] the daily snapshots.
-//! [`collect_from`] reads all three and de-duplicates, a metric record written
-//! over several lines read as one.
+//! [`LIVE_LOG`] holds the sitting in progress, [`LOG_DIR`] its rotated chunks, [`DUMP_DIR`]
+//! the daily snapshots. [`collect_from`] reads all three and de-duplicates, a metric record
+//! written over several lines read as one. [`keep_metrics_logged`] writes [`DEBUG_LOGGING`].
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -22,6 +21,15 @@ pub const DUMP_DIR: &str = "/mnt/us/system/logbackup";
 
 /// What a daily snapshot's name begins with: `log_backup_260807101501.txt.gz`.
 const DUMP_PREFIX: &str = "log_backup_";
+
+/// The pre-GM flag, which [`FASTMETRICS`] needs on every firmware to log a metric.
+pub const PRE_GM: &str = "/PRE_GM_DEBUGGING_FEATURES_ENABLED__REMOVE_AT_GMC";
+
+/// The flag [`FASTMETRICS`] from 5.20.3 needs beside [`PRE_GM`], read as it starts.
+pub const DEBUG_LOGGING: &str = "/var/local/system/FASTMETRICS_DEBUG_LOGGING";
+
+/// The `fastmetrics` daemon, its bytes naming [`DEBUG_LOGGING`] where it reads it.
+pub const FASTMETRICS: &str = "/usr/bin/fastmetrics";
 
 /// What one read takes off flash at a time.
 const READ_BUF: usize = 64 * 1024;
@@ -108,8 +116,39 @@ pub fn collect_from(
     }
 }
 
-/// The files in `dir` worth opening, oldest first. `straddle` keeps the newest
-/// file at or before `watermark` too. A name `stamp_of` cannot read is kept.
+/// What [`keep_metrics_logged`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetricsLogged {
+    /// [`PRE_GM`] is missing, and [`FASTMETRICS`] logs no metric on any firmware.
+    Never,
+    /// [`DEBUG_LOGGING`] stands, untouched.
+    Stood,
+    /// [`DEBUG_LOGGING`] is written. `restart`: [`FASTMETRICS`] reads it, as it starts.
+    Written { restart: bool },
+}
+
+/// Write [`DEBUG_LOGGING`] under `root` where [`PRE_GM`] stands and it does not, answering
+/// whether [`FASTMETRICS`] reads it. A 5.20.3 [`FASTMETRICS`] logs no page turn, no page and
+/// no `cde_key` without it.
+pub fn keep_metrics_logged(root: &Path) -> std::io::Result<MetricsLogged> {
+    let under = |path: &str| root.join(path.trim_start_matches('/'));
+    if !under(PRE_GM).exists() {
+        return Ok(MetricsLogged::Never);
+    }
+    let flag = under(DEBUG_LOGGING);
+    if flag.exists() {
+        return Ok(MetricsLogged::Stood);
+    }
+    std::fs::write(&flag, b"")?;
+    let wanted = DEBUG_LOGGING.as_bytes();
+    let restart = std::fs::read(under(FASTMETRICS))
+        .is_ok_and(|daemon| daemon.windows(wanted.len()).any(|w| w == wanted));
+    Ok(MetricsLogged::Written { restart })
+}
+
+/// The files in `dir` worth opening: each one `stamp_of` reads no stamp from, then the dated
+/// ones from `watermark` on, oldest first. `straddle` keeps the newest dated file at or before
+/// `watermark` too.
 fn dated(
     dir: &Path,
     prefix: &str,
@@ -121,30 +160,34 @@ fn dated(
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
+    let mut unstamped: Vec<PathBuf> = Vec::new();
     let mut found: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if !name.starts_with(prefix) {
             continue;
         }
-        found.push((stamp_of(&name).unwrap_or_default(), entry.path()));
+        match stamp_of(&name) {
+            Some(stamp) => found.push((stamp, entry.path())),
+            None => unstamped.push(entry.path()),
+        }
     }
+    unstamped.sort();
     found.sort();
-    if watermark.is_empty() {
-        return found.into_iter().map(|(_, p)| p).collect();
-    }
-    let first = match straddle {
-        true => found
+    let first = match (watermark.is_empty(), straddle) {
+        (true, _) => 0,
+        (false, true) => found
             .iter()
             .rposition(|(stamp, _)| stamp.as_str() <= watermark)
             .unwrap_or(0),
-        false => found
+        (false, false) => found
             .iter()
             .position(|(stamp, _)| stamp.as_str() > watermark)
             .unwrap_or(found.len()),
     };
     from.skipped += first;
-    found.split_off(first).into_iter().map(|(_, p)| p).collect()
+    unstamped.extend(found.split_off(first).into_iter().map(|(_, p)| p));
+    unstamped
 }
 
 /// `log_backup_260807101501.gz` → `260807:101501`.
@@ -197,11 +240,9 @@ fn scan(path: &Path, watermark: &str, lines: &mut BTreeSet<String>) -> Option<To
     }
 }
 
-/// Insert every marker line `src` holds at or after `watermark`, and answer
-/// with how many. At or after, not past: `watermark` is the first line
-/// re-read. A metric record written over several lines is one line here, its
-/// body lines joined onto its head as [`super::metric::opens`] says. `None`
-/// where `src` gave up no bytes at all.
+/// Insert every marker line `src` holds at or after `watermark`, a record's body lines joined
+/// onto the head [`super::metric::opens`] reads, and answer with how many. `None` where `src`
+/// gave up no bytes at all.
 fn take_events(
     mut src: impl BufRead,
     watermark: &str,
@@ -213,7 +254,7 @@ fn take_events(
     };
     let mut raw = Vec::new();
     let mut any = false;
-    // `open`: a kept metric head, its body lines still being joined onto it.
+    // `open`: a kept metric head, its body lines being joined onto it.
     let mut open: Option<String> = None;
     loop {
         match read_line(&mut src, &mut raw) {
@@ -224,7 +265,7 @@ fn take_events(
                 break;
             }
         }
-        // `raw` carries bytes that are not UTF-8.
+        // `raw` may carry bytes that are not UTF-8.
         let line = String::from_utf8_lossy(&raw);
         if let Some(mut head) = open.take() {
             if let Some(body) = super::line::continued(&line) {
@@ -236,9 +277,8 @@ fn take_events(
                 }
                 continue;
             }
-            // One process's lines reach syslog in the order written, and another's can fall
-            // between them: the record's own process writing again, or another record opening,
-            // ends it, whole or not.
+            // `head` is kept, whole or not, at its own `writer`'s next line or at a line
+            // `super::metric::opens` reads, and stays open across another `writer`'s lines.
             match writer(&line) == writer(&head) || super::metric::opens(&line) {
                 true => keep(head, lines, &mut took),
                 false => open = Some(head),
@@ -249,11 +289,11 @@ fn take_events(
         if super::family(&line).is_none() {
             continue;
         }
-        // A body line of a record not kept: what it carries is that record's.
+        // `line` continuing a record not kept belongs to that record.
         if super::line::continued(&line).is_some() {
             continue;
         }
-        // A line `line_stamp` cannot read is kept.
+        // `line` is kept where `line_stamp` cannot read it.
         if let Some(stamp) = super::line::line_stamp(&line)
             && !watermark.is_empty()
             && stamp < watermark
@@ -278,7 +318,7 @@ fn writer(line: &str) -> Option<&str> {
     line.split(' ').nth(1)
 }
 
-/// `body` onto `head` past one space, the line 5.18 writes the record as; a record past
+/// `body` onto `head` past one space, the line 5.18 writes the record as; `head` past
 /// [`LINE_CAP`] takes no more.
 fn join(head: &mut String, body: &str) {
     if head.len() + 1 + body.len() <= LINE_CAP {
@@ -293,9 +333,8 @@ fn keep(line: String, lines: &mut BTreeSet<String>, took: &mut Took) {
     lines.insert(line);
 }
 
-/// One line of `src` into `raw`, without its ending, answering whether there
-/// was one. A line running past [`LINE_CAP`] is cut there, and the rest of it
-/// dropped.
+/// One line of `src` into `raw`, without its ending, answering whether there was one. `raw`
+/// takes at most [`LINE_CAP`] bytes of it, and the rest is dropped.
 fn read_line(src: &mut impl BufRead, raw: &mut Vec<u8>) -> std::io::Result<bool> {
     raw.clear();
     let mut any = false;
@@ -317,7 +356,7 @@ fn read_line(src: &mut impl BufRead, raw: &mut Vec<u8>) -> std::io::Result<bool>
         raw.extend_from_slice(&buf[..upto.min(room)]);
         src.consume(upto + usize::from(ended));
     }
-    // What `str::lines` drops: the carriage return of a CRLF ending.
+    // `raw` gives up the carriage return of a CRLF ending.
     if ended && raw.last() == Some(&b'\r') {
         raw.pop();
     }
@@ -371,18 +410,18 @@ mod tests {
         assert_eq!(Vec::from_iter(out), vec![LATER.to_string()]);
     }
 
-    /// A turn as 5.20 writes it, a line for the head and one for each line of its styled body.
+    /// `ereader_book_page_turn` in 5.20's shape: a line for the head and one for each body line.
     const TURN_LINES: &str = "261111:103650.178 fastmetrics[6769]: D fastmetrics:KindleFastMetricsPublisher:[50308.943463]: Emitting a new record. SchemaName[ereader_book_page_turn], Fields[{
 261111:103650.178 \t\"action_id\" : \"NextPageTurnWithSWIPE\",
 261111:103650.178 \t\"book_format\" : \"YJ Reflowable\",
 261111:103650.178 \t\"failure_key\" : \"NextPageTurn.SUCCESS\"
 261111:103650.179 }
-261111:103650.179 ]. :";
+261111:103650.179 ].";
 
-    /// [`TURN_LINES`] as one line, which is what 5.18 writes and 5.19 mostly does.
-    const TURN: &str = "261111:103650.178 fastmetrics[6769]: D fastmetrics:KindleFastMetricsPublisher:[50308.943463]: Emitting a new record. SchemaName[ereader_book_page_turn], Fields[{ \t\"action_id\" : \"NextPageTurnWithSWIPE\", \t\"book_format\" : \"YJ Reflowable\", \t\"failure_key\" : \"NextPageTurn.SUCCESS\" } ]. :";
+    /// [`TURN_LINES`] as the one line [`take_events`] joins it into.
+    const TURN: &str = "261111:103650.178 fastmetrics[6769]: D fastmetrics:KindleFastMetricsPublisher:[50308.943463]: Emitting a new record. SchemaName[ereader_book_page_turn], Fields[{ \t\"action_id\" : \"NextPageTurnWithSWIPE\", \t\"book_format\" : \"YJ Reflowable\", \t\"failure_key\" : \"NextPageTurn.SUCCESS\" } ].";
 
-    /// A page, then the latency record naming its book, each over lines, around a timer line.
+    /// `ereader_book_consume_content`, a timer line, then the `cde_key` record, each over lines.
     const PAGE_LINES: &str = "261215:173135.010 fastmetrics[6769]: D fastmetrics:KindleFastMetricsPublisher:[1.0]: Emitting a new record. SchemaName[ereader_book_consume_content], Fields[{
 261215:173135.010 \t\"context\" : \"Book:Reading:MainContent\",
 261215:173135.010 \t\"end_position\" : 4650,
@@ -390,14 +429,14 @@ mod tests {
 261215:173135.010 \t\"start_position\" : 3040,
 261215:173135.010 \t\"words_count\" : 304
 261215:173135.010 }
-261215:173135.010 ]. :
+261215:173135.010 ].
 261215:173135.200 java[6690]: I ReadingTimerController:Information::Handling Reading event :1: reason :1
 261215:173135.300 fastmetrics[6769]: D fastmetrics:KindleFastMetricsPublisher:[1.3]: Emitting a new record. SchemaName[ereader_reader_page_turn_latency_ops], Fields[{
 261215:173135.300 \t\"action\" : \"PageTurnTotalTime\",
 261215:173135.300 \t\"cde_key\" : \"B00OKPCRLG\",
 261215:173135.300 \t\"latency\" : 732
 261215:173135.300 }
-261215:173135.300 ]. :";
+261215:173135.300 ].";
 
     #[test]
     fn a_record_written_over_lines_is_read_as_the_one_line_5_18_writes() {
@@ -426,13 +465,13 @@ mod tests {
 
     #[test]
     fn a_body_line_is_never_read_as_a_line_of_its_own() {
-        // A record no marker names, its body naming the timer's class, and a body line opening
-        // the file with no head above it.
+        // `text` opens on a body line with no head, then `java_deprecation_monitor`, which no
+        // marker names, its body naming `ReadingTimerController`.
         let text = "261116:060541.700 \t\"count\" : 1
 261116:060541.743 fastmetrics[9462]: D fastmetrics:KindleFastMetricsPublisher:[64.6]: Emitting a new record. SchemaName[java_deprecation_monitor], Fields[{
 261116:060541.743 \t\"java_class_or_window_name\" : \"ebook.booklet.reader.plugin.timer.ReadingTimerController=f;\"
 261116:060541.743 }
-261116:060541.743 ]. :";
+261116:060541.743 ].";
         let mut out = BTreeSet::new();
         assert_eq!(took(text, "", &mut out), 0, "{out:?}");
     }
@@ -509,7 +548,7 @@ mod tests {
         collect_from(&live, &log_dir, &dump_dir, "", &mut |done, total| {
             seen.push((done, total))
         });
-        // Two dumps, one chunk and the live log.
+        // `4`: two dumps, one chunk and the live log.
         assert_eq!(seen, vec![(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -540,7 +579,7 @@ mod tests {
         let (log_dir, dump_dir) = (dir.join("log"), dir.join("dumps"));
         std::fs::create_dir_all(&log_dir).unwrap();
         std::fs::create_dir_all(&dump_dir).unwrap();
-        // The newer dump carries `PAGE` as well as `newer`.
+        // `log_backup_260809101501.gz` carries `PAGE` as well as `newer`.
         let newer = PAGE.replace("260807:101501", "260809:101501");
         std::fs::write(dump_dir.join("log_backup_260807101501.gz"), PAGE).unwrap();
         std::fs::write(
@@ -557,7 +596,7 @@ mod tests {
             &mut |_, _| {},
         );
         assert_eq!(got.from.skipped, 1);
-        // The older dump is unopened, and `PAGE` in the newer one dropped.
+        // `log_backup_260807101501.gz` is unopened, and `PAGE` in the newer dump dropped.
         assert_eq!(got.lines, vec![newer]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -568,7 +607,8 @@ mod tests {
         let (log_dir, dump_dir) = (dir.join("log"), dir.join("dumps"));
         std::fs::create_dir_all(&log_dir).unwrap();
         std::fs::create_dir_all(&dump_dir).unwrap();
-        // The 11:00 chunk holds `PAGE`, stamped 10:15, and `watermark` is later.
+        // `messages_00000807_20260807110000.gz` holds `PAGE`, stamped 10:15, below the
+        // watermark `260807:120000`.
         std::fs::write(log_dir.join("messages_00000807_20260807110000.gz"), PAGE).unwrap();
         std::fs::write(log_dir.join("messages_00000807_20260807130000.gz"), LATER).unwrap();
 
@@ -580,6 +620,31 @@ mod tests {
             &mut |_, _| {},
         );
         assert_eq!(got.from.skipped, 0);
+        assert_eq!(got.lines, vec![LATER.to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_whose_name_gives_no_stamp_is_opened_whatever_the_watermark() {
+        let dir = tmp("unstamped");
+        let (log_dir, dump_dir) = (dir.join("log"), dir.join("dumps"));
+        std::fs::create_dir_all(&log_dir).unwrap();
+        std::fs::create_dir_all(&dump_dir).unwrap();
+        std::fs::write(dump_dir.join("log_backup_260807101501.gz"), PAGE).unwrap();
+        std::fs::write(dump_dir.join("log_backup_short.gz"), LATER).unwrap();
+        std::fs::write(log_dir.join("messages_00000807_20260807100000.gz"), PAGE).unwrap();
+        std::fs::write(log_dir.join("messages_odd.gz"), LATER).unwrap();
+
+        let got = collect_from(
+            &dir.join("nothing"),
+            &log_dir,
+            &dump_dir,
+            "260807:110000",
+            &mut |_, _| {},
+        );
+        // `log_backup_260807101501.gz` is the one file skipped.
+        assert_eq!(got.from.skipped, 1);
+        assert_eq!((got.from.dumps, got.from.chunks), (1, 1));
         assert_eq!(got.lines, vec![LATER.to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -606,5 +671,64 @@ mod tests {
         std::fs::write(&empty, b"").unwrap();
         assert!(scan(&empty, "", &mut BTreeSet::new()).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `path` under `root`, as [`keep_metrics_logged`] reads it.
+    fn under(root: &Path, path: &str) -> PathBuf {
+        root.join(path.trim_start_matches('/'))
+    }
+
+    /// A Kindle's root under `name`: [`PRE_GM`] where `pre_gm`, the directory
+    /// [`DEBUG_LOGGING`] goes in, and a `fastmetrics` made of `daemon`.
+    fn kindle(name: &str, pre_gm: bool, daemon: &[u8]) -> PathBuf {
+        let root = tmp(name);
+        let system = under(&root, DEBUG_LOGGING);
+        std::fs::create_dir_all(system.parent().unwrap()).unwrap();
+        let fastmetrics = under(&root, FASTMETRICS);
+        std::fs::create_dir_all(fastmetrics.parent().unwrap()).unwrap();
+        std::fs::write(fastmetrics, daemon).unwrap();
+        if pre_gm {
+            std::fs::write(under(&root, PRE_GM), b"").unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn the_flag_is_written_beside_the_pre_gm_flag_and_fastmetrics_restarted_where_it_wants_it() {
+        // `wants` names [`DEBUG_LOGGING`] among its bytes, as a 5.20.3 daemon does.
+        let wants = [b"\x7fELF\0".as_slice(), DEBUG_LOGGING.as_bytes(), b"\0"].concat();
+        let root = kindle("metrics-5203", true, &wants);
+        assert_eq!(
+            keep_metrics_logged(&root).unwrap(),
+            MetricsLogged::Written { restart: true }
+        );
+        assert!(under(&root, DEBUG_LOGGING).exists());
+        assert_eq!(keep_metrics_logged(&root).unwrap(), MetricsLogged::Stood);
+        let _ = std::fs::remove_dir_all(&root);
+
+        let root = kindle("metrics-5202", true, b"\x7fELF\0Emitting a new record.\0");
+        assert_eq!(
+            keep_metrics_logged(&root).unwrap(),
+            MetricsLogged::Written { restart: false }
+        );
+        assert!(under(&root, DEBUG_LOGGING).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn without_the_pre_gm_flag_nothing_is_written() {
+        let root = kindle("metrics-no-pre-gm", false, DEBUG_LOGGING.as_bytes());
+        assert_eq!(keep_metrics_logged(&root).unwrap(), MetricsLogged::Never);
+        assert!(!under(&root, DEBUG_LOGGING).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_flag_that_cannot_be_written_is_an_error() {
+        // No `/var/local/system` to write it in.
+        let root = tmp("metrics-no-system");
+        std::fs::write(under(&root, PRE_GM), b"").unwrap();
+        assert!(keep_metrics_logged(&root).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

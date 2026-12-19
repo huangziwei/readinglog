@@ -1,8 +1,10 @@
-//! Reading Log — reading statistics on a Kindle, from the Kindle's own logs.
-//! Four modes: no argument collects then draws, `--collect` collects alone,
-//! `--dump` prints the record, `--version` states its version.
+//! Reading Log — reading statistics on a Kindle, from the Kindle's own logs. `main` takes
+//! four modes: none collects then draws, `--collect` collects alone, `--dump` prints the
+//! record, `--version` states its version.
 
 use std::path::Path;
+use std::process::{Command, Stdio};
+use std::thread::JoinHandle;
 
 use anyhow::{Context, Result};
 
@@ -10,6 +12,7 @@ use readinglog_native::eink::buttons::Buttons;
 use readinglog_native::eink::fb::Framebuffer;
 use readinglog_native::eink::input::Input;
 use readinglog_native::eink::touch::Touch;
+use readinglog_native::log::source::{self, MetricsLogged};
 use readinglog_native::orientation::Orientation;
 use readinglog_native::record::Record;
 use readinglog_native::stats::Stats;
@@ -20,9 +23,8 @@ use readinglog_native::{
 
 fn main() {
     let mode = std::env::args().nth(1).unwrap_or_default();
-    // `show` states the version inside its header block, under the panel and
-    // font facts that only it knows. The modes that draw nothing have no such
-    // block and say it on a line of their own.
+    // `show` states the version in its header block; `--collect` and `--dump` state it on
+    // this line.
     if matches!(mode.as_str(), "--collect" | "--dump") {
         eprintln!(
             "build: {} {}",
@@ -30,8 +32,7 @@ fn main() {
             readinglog_native::update::BUILD
         );
     }
-    // Before anything is written: `applog::trim` bounds the log.
-    // `--dump` and `--version` write nothing and leave it alone.
+    // `applog::trim` bounds the log ahead of its first line, in the two modes that write to it.
     if matches!(mode.as_str(), "--collect" | "")
         && let Some(cut) = applog::trim(Path::new(applog::LOG_PATH), applog::CEILING)
     {
@@ -40,13 +41,19 @@ fn main() {
             cut.before, cut.after, cut.blocks
         );
     }
+    // `keep_metrics_logged` runs here for `--collect`, and in `show` under its header block.
+    let restarting = (mode == "--collect").then(keep_metrics_logged).flatten();
     let result = match mode.as_str() {
         "--collect" => collect().map(|_| ()),
         "--dump" => dump(),
         "--version" => version(),
         _ => show(),
     };
-    // A failure names its build, `show`'s header block not standing above it.
+    // `restarting` is joined, its outcome logged before the exit.
+    if let Some(restarting) = restarting {
+        let _ = restarting.join();
+    }
+    // `err` is logged with its build, and the exit status is 1.
     if let Err(err) = result {
         eprintln!(
             "!! readinglog: {err:#} — build {} {}",
@@ -57,17 +64,72 @@ fn main() {
     }
 }
 
-/// Which version this build is, on one line and nothing beside it —
-/// `update::states_version` reads it back off a staged copy. The one mode that
-/// opens nothing: no display, no log, no record.
+/// The `initctl` [`restart_fastmetrics`] runs.
+const INITCTL: &str = "/sbin/initctl";
+
+/// [`source::keep_metrics_logged`] at `/`, its outcome logged, then [`restart_fastmetrics`]
+/// where it answers `restart: true`. Answers that restart's thread.
+fn keep_metrics_logged() -> Option<JoinHandle<()>> {
+    match source::keep_metrics_logged(Path::new("/")) {
+        Ok(MetricsLogged::Written { restart: true }) => {
+            eprintln!(
+                "fastmetrics: {} written, restarting fastmetrics to log page turns",
+                source::DEBUG_LOGGING
+            );
+            restart_fastmetrics()
+        }
+        Ok(MetricsLogged::Written { restart: false }) => {
+            eprintln!(
+                "fastmetrics: {} written, for firmware from 5.20.3",
+                source::DEBUG_LOGGING
+            );
+            None
+        }
+        Ok(MetricsLogged::Never | MetricsLogged::Stood) => None,
+        Err(err) => {
+            eprintln!(
+                "!! fastmetrics: {} not written: {err}",
+                source::DEBUG_LOGGING
+            );
+            None
+        }
+    }
+}
+
+/// `initctl restart fastmetrics`, answering the thread that waits on it.
+fn restart_fastmetrics() -> Option<JoinHandle<()>> {
+    let child = Command::new(INITCTL)
+        .args(["restart", "fastmetrics"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn();
+    let child = match child {
+        Ok(child) => child,
+        Err(err) => {
+            eprintln!("!! fastmetrics: {INITCTL} did not run: {err}");
+            return None;
+        }
+    };
+    Some(std::thread::spawn(move || match child.wait_with_output() {
+        Ok(out) if out.status.success() => eprintln!("fastmetrics: restarted"),
+        Ok(out) => eprintln!(
+            "!! fastmetrics: not restarted, {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ),
+        Err(err) => eprintln!("!! fastmetrics: not restarted: {err}"),
+    }))
+}
+
+/// `VERSION` on a line of its own, opening no display, no log and no record.
 fn version() -> Result<()> {
     println!("{}", readinglog_native::update::VERSION);
     Ok(())
 }
 
-/// Read the log and the library into the record, and answer with the record.
-/// `library` is read here and nowhere else, and what it states is written into
-/// `record`.
+/// [`collect_into`] the record on disk, logged as `applog::Mode::Collect`, and answer with
+/// the record.
 fn collect() -> Result<Record> {
     let dir = Path::new(record::RECORD_DIR);
     let mut seen = record::Seen::of(dir);
@@ -77,9 +139,9 @@ fn collect() -> Result<Record> {
     Ok(record)
 }
 
-/// [`collect`] over a loaded `record`, reporting log files opened and log files
-/// to open. [`backup::drop_nested`] runs ahead of the pass, and `seen` is the
-/// record's file as last read or written.
+/// [`backup::drop_nested`], then `record.update` with `on` told log files opened and log
+/// files to open, then the library, identification and highlights. `seen` is the record's
+/// file as last read or written.
 fn collect_into(
     record: &mut Record,
     dir: &Path,
@@ -104,13 +166,11 @@ fn collect_into(
             date::duration(pass.rewound, lang::Lang::English.strings()),
         );
     }
-    // `library::read` speaks first. `identify::from_sources` asks the three sources
-    // for what it left unidentified, and `highlights::fold` joins the two the
-    // same walk reaches.
+    // `library::read` first, `record.remember` taking what it states.
     let books = library::read();
     let stated = record.remember(&books);
-    // Both gates, off a walk that opens nothing. With nothing read, highlighted
-    // or installed, both stand and no sidecar opens at all.
+    // `identify::asked` reads both gates off a walk that opens nothing, and `sidecars` opens
+    // no sidecar where both stand.
     let clips = Path::new(clippings::CLIPPINGS_FILE);
     let documents = Path::new(sidecar::DOCUMENTS_DIR);
     let (survey, identifying, highlights) =
@@ -124,19 +184,18 @@ fn collect_into(
         ),
         false => sidecar::Sidecars::default(),
     };
-    // One read of `My Clippings.txt`, for whichever of the two passes wants
-    // it: the identifying pass reads it as witnesses and the highlights pass as
-    // highlights, and neither may open it for itself.
+    // `clippings` is read once for `wants_clips` and `highlights` both: witnesses to
+    // `identify::from_sources`, highlights to `highlights::fold`.
     let wants_clips =
         identifying.is_some() && record.wants_identifying(record::IdentifiedBy::Clippings);
     let clippings = match highlights || wants_clips {
         true => clippings::read(clips),
         false => Vec::new(),
     };
-    // Whether this pass moved the gate, which saves the record like any other change.
+    // `gated`: the pass moved the gate, which saves the record like any other change.
     let gated = identifying.is_some();
-    // Measured before either pass: both place a true instant on the Kindle's
-    // own clock, and this is what says which clock that was.
+    // `record.clock.observe` takes the clocks `clippings` and `sidecars` show, ahead of the
+    // two passes that place instants on that clock.
     if record
         .clock
         .observe(highlights::clocks_seen(&clippings, &sidecars))
@@ -155,8 +214,7 @@ fn collect_into(
     }
     let identified = identifying.map(|gate| {
         let out = identify::from_sources(record, &clippings, &sidecars);
-        // The gate as it stood *before* the pass: a pass that identified something
-        // moved the record, and the next launch's gate asks once more and settles.
+        // `gate` as it stood before the pass.
         record.sources = Some(gate);
         out
     });
@@ -181,24 +239,22 @@ fn collect_into(
     said.covers = Some(covers.said());
     said.identify = identified.as_ref().and_then(identified_said);
     said.highlights = highlights_said(&merge);
-    // The books whose covers the Kindle has lost are the same ones every
-    // launch: they are named beside the count, not a line apiece.
+    // `covers.lost_said` names every book whose cover the Kindle has lost, on one line.
     if let Some(lost) = covers.lost_said() {
         eprintln!("covers: the Kindle has lost covers for {lost}");
     }
-    // An unchanged record is left on disk unwritten.
+    // `record` is left unwritten where nothing changed it.
     if pass.added + pass.extended + refreshed == 0 && !merge.read && !gated {
         return said;
     }
-    // A failed `keep` leaves `record` drawable and unsaved.
+    // `record.keep` failing leaves `record` drawable and unsaved.
     if let Err(err) = record.keep(dir, seen) {
         eprintln!("!! collect: the record was not written: {err}");
     }
     said
 }
 
-/// What the sources that identify a book the library cannot came to, one line, and
-/// nothing at all where the library left them nothing to do.
+/// `identified` on one line, and `None` where its sources looked nothing up.
 fn identified_said(identified: &identify::Identified) -> Option<String> {
     if identified.lookups + identified.clippings + identified.sidecars == 0 {
         return None;
@@ -213,8 +269,7 @@ fn identified_said(identified: &identify::Identified) -> Option<String> {
     ))
 }
 
-/// What the two highlight sources came to, one line, and nothing at all where
-/// the gate held and neither was read.
+/// `merge` on one line, and `None` where `merge.read` is false.
 fn highlights_said(merge: &highlights::Merge) -> Option<String> {
     if !merge.read {
         return None;
@@ -225,7 +280,7 @@ fn highlights_said(merge: &highlights::Merge) -> Option<String> {
     ))
 }
 
-/// The record as text, one book a line, drawn as the screens draw it.
+/// `record` as text off `Stats::drawn`, one book a line.
 fn dump() -> Result<()> {
     let record = collect()?;
     let (today, _) = date::now();
@@ -262,7 +317,7 @@ fn dump() -> Result<()> {
     Ok(())
 }
 
-/// The launch banner: the same headline and note, at whatever `step` the
+/// [`ui::splash::Words`] with the fixed `headline` and `note`, at whatever `step` the
 /// collect has reached.
 fn launching<'a>(script: font::Script, note: &'a [String], step: &'a str) -> ui::splash::Words<'a> {
     ui::splash::Words {
@@ -273,16 +328,16 @@ fn launching<'a>(script: font::Script, note: &'a [String], step: &'a str) -> ui:
     }
 }
 
-/// Collect, then put it on the screen.
+/// [`collect_into`] under the splash, then `app.run` on the screen.
 fn show() -> Result<()> {
     let mut fb = Framebuffer::open().context("open the display")?;
     let orientation = Orientation::detect();
     let touch =
         Touch::open(orientation, fb.var.xres, fb.var.yres).context("open the touchscreen")?;
-    // Taken before `touch` is handed to `Input`, for the header block below.
+    // `input_said` is taken before `touch` goes to `Input`, for the header block.
     let input_said = touch.describe().to_string();
-    // `Buttons::open` grabs the bezel before the first draw. A model with no
-    // page buttons answers `None`, which the header block states.
+    // `Buttons::open` grabs the bezel before the first draw, and answers `None` on a model
+    // with no page buttons; the header block states which.
     let buttons = Buttons::open().unwrap_or_else(|err| {
         eprintln!("?? buttons: {err:#} — running touch-only");
         None
@@ -294,14 +349,13 @@ fn show() -> Result<()> {
     let mut input = Input::new(touch, buttons);
     input.set_orientation(orientation);
 
-    // `splash::show` paints before the first gunzip.
     let dir = Path::new(record::RECORD_DIR);
     let mut seen = record::Seen::of(dir);
     let mut record = Record::open(dir);
     let theme = ui::theme::Theme::for_screen(fb.var.xres, fb.var.yres);
     let mut text = ui::text::TextRenderer::load(theme.body_px)?;
-    // The facts that only change when the build, the panel or the clock does.
-    // A block identical to the one standing is not written again.
+    // `applog::Header` holds what changes only with the build, the panel or the clock, and
+    // `state` writes it where it differs from the block standing.
     applog::Header {
         version: readinglog_native::update::VERSION,
         build: readinglog_native::update::BUILD,
@@ -324,7 +378,10 @@ fn show() -> Result<()> {
         zone: zone::describe(date::epoch_now()),
     }
     .state(Path::new(applog::LOG_PATH));
-    // `splash` draws before `App` and detects for itself.
+    // `keep_metrics_logged` under the header block, its restart thread left unjoined.
+    drop(keep_metrics_logged());
+    // `ui::splash::show` paints ahead of the first gunzip, in the language
+    // `lang::Lang::detect` answers.
     let splash_lang = lang::Lang::detect();
     let note = ui::splash::note(&record.watermark, splash_lang.strings());
     let script = font::Script::of_language(splash_lang.language_tag());

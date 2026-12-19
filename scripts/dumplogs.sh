@@ -44,6 +44,15 @@ TZ_VARS="/var/local/system/tzVar /var/base-local/metadata/system/tzVar"
 POWERD_DIR=/etc/kdb.src/platform/system/daemon/powerd
 POWERD_KEYS="t1_timeout t2_timeout"
 
+# fastmetrics writes a metric to the log at its debug level, which it takes
+# where $PRE_GM stands and, from 5.20.3, $FM_DEBUG too, both looked for as it
+# starts. $FM_BIN names $FM_DEBUG where it wants it, and a build that does logs
+# a line holding $FM_SAID as it starts, naming the level it took.
+PRE_GM=/PRE_GM_DEBUGGING_FEATURES_ENABLED__REMOVE_AT_GMC
+FM_DEBUG=/var/local/system/FASTMETRICS_DEBUG_LOGGING
+FM_BIN=/usr/bin/fastmetrics
+FM_SAID="FastMetrics debug logging is"
+
 # $FREETIME_DB holds per-day and per-book `timeread` in seconds, keyed by
 # `accessdate` and by `asin`.
 FREETIME_DB=/mnt/us/system/freetime/freetime.db
@@ -166,6 +175,26 @@ timeouts() {
     done
 }
 
+# stands answers present or missing for the path $1.
+stands() {
+    if [ -e "$1" ]; then echo present; else echo missing; fi
+}
+
+# wants answers whether $FM_BIN names $FM_DEBUG.
+wants() {
+    [ -r "$FM_BIN" ] || { echo "not readable"; return; }
+    if grep -qaF "$FM_DEBUG" "$FM_BIN" 2>/dev/null; then echo yes; else echo no; fi
+}
+
+# fm_start answers the stamp and the level of the newest line in markers.log
+# holding $FM_SAID, and nothing where none does.
+fm_start() {
+    line=$(grep -aF "$FM_SAID" "$WORK/e/markers.log" 2>/dev/null | tail -n 1)
+    [ -n "$line" ] || return
+    level=$(echo "$line" | sed -n "s/.*$FM_SAID \([a-z]*\).*/\1/p")
+    echo "${line%% *}, debug logging $level"
+}
+
 # say writes "$*" to standard error, a line at a time.
 say() {
     echo "$*" >&2
@@ -187,7 +216,8 @@ mkdir -p "$WORK/e" || exit 1
 
 # -------------------------------------------------------------------- $WORK/e
 
-# $WORK/markers holds one marker a line, matched whole by `grep -F`.
+# $WORK/markers holds one marker a line, matched whole by `grep -F`: the
+# thirteen the app reads, then $FM_SAID, which the app does not.
 cat > "$WORK/markers" <<'EOF'
 ReadingTimerController
 SchemaName[ereader_open_book]
@@ -203,6 +233,7 @@ lipc:evts:name=outOfScreenSaver, origin=com.lab126.powerd
 lipc:evts:name=goingToScreenSaver, origin=com.lab126.powerd
 lipc:evts:name=suspending, origin=com.lab126.powerd
 EOF
+echo "$FM_SAID" >> "$WORK/markers"
 
 # $WORK/magic holds the two bytes a gzip file opens with.
 printf '\037\213' > "$WORK/magic"
@@ -446,9 +477,10 @@ esac
         echo "               grep here takes no -A: a record written over several"
         echo "               lines is its head alone"
     fi
+    # A record closes on `]. :` through 5.19 and on `].` from 5.20.
     records=$(held "$WORK/e/markers.log" 'Fields[{')
-    short=$(grep -aF 'Fields[{' "$WORK/e/markers.log" 2>/dev/null | grep -avc '\]\. :$')
-    echo "               $records metric records, $((short)) of them ending short of ]. :"
+    short=$(grep -aF 'Fields[{' "$WORK/e/markers.log" 2>/dev/null | grep -avcE '][.]( :)?$')
+    echo "               $records metric records, $((short)) of them ending short of ]."
     echo "catalog.tsv    $(lines "$WORK/e/catalog.tsv") rows from ${CATALOG:-nowhere}"
     echo "catalog-types  type, rows, rows with no key, rows naming a file:"
     sed 's/^/    /' "$WORK/e/catalog-types.tsv" 2>/dev/null
@@ -464,6 +496,16 @@ esac
     echo "               against, in seconds, out of $POWERD_DIR;"
     echo "               a page interval past t1_timeout is idle, not reading:"
     timeouts | sed 's/^/    /'
+    echo
+    echo "fastmetrics    logs its metrics, the page turns among them, at its debug"
+    echo "               level alone, which it takes where the first file below"
+    echo "               stands and, from 5.20.3, the second too, both looked for"
+    echo "               as it starts; the app writes the second beside the first:"
+    printf '    %-7s  %s\n' "$(stands "$PRE_GM")" "$PRE_GM"
+    printf '    %-7s  %s\n' "$(stands "$FM_DEBUG")" "$FM_DEBUG"
+    echo "               $FM_BIN wants the second: $(wants)"
+    started=$(fm_start)
+    echo "               its newest start: ${started:-not in markers.log}"
     echo
     echo "freetime.db    the reading-data aggregator's own store, a pipeline"
     echo "               separate from the reading timer: its band is 0-500 and"
@@ -503,7 +545,9 @@ esac
     echo
     echo "markers.log holds the log lines carrying one of these and no others,"
     echo "with the lines of markers.log each one accounts for. A marker reading 0"
-    echo "is one this firmware never writes, not one this reader never triggered:"
+    echo "is one this firmware never writes, not one this reader never triggered,"
+    echo "save the last: fastmetrics from 5.20.3 writes it once a start, and the"
+    echo "start may be older than every log here:"
     while IFS= read -r marker; do
         [ -n "$marker" ] || continue
         printf '    %7s  %s\n' "$(held "$WORK/e/markers.log" "$marker")" "$marker"

@@ -134,7 +134,7 @@ mod tests {
     fn a_metric_whose_body_names_the_timer_is_a_metric() {
         let joined = "261116:060541.743 fastmetrics[1]: D Emitting a new record. \
                       SchemaName[ereader_reader_latency_ops], Fields[{ \t\"java_class_or_window_name\" \
-                      : \"ebook.booklet.reader.plugin.timer.ReadingTimerController=f\" } ]. :";
+                      : \"ebook.booklet.reader.plugin.timer.ReadingTimerController=f\" } ].";
         assert_eq!(family(joined), Some(Family::Metric));
         assert!(!is_timer(joined));
         assert!(is_timer(

@@ -458,7 +458,7 @@ mod tests {
             Some("\t\"words_count\" : 304,")
         );
         assert_eq!(continued("260828:001227 }"), Some("}"));
-        assert_eq!(continued("261116:060541.743 ]. :"), Some("]. :"));
+        assert_eq!(continued("261116:060541.743 ]."), Some("]."));
         // A line naming its process, a line naming nothing, and no stamp at all.
         assert_eq!(continued(PAGE), None);
         assert_eq!(

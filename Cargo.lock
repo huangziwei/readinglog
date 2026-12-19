@@ -4343,7 +4343,7 @@ dependencies = [
 
 [[package]]
 name = "readinglog-desktop"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -4369,7 +4369,7 @@ dependencies = [
 
 [[package]]
 name = "readinglog-native"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "ab_glyph",
  "anyhow",
