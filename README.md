@@ -2,7 +2,7 @@
 
 <p align="center"><img src=".github/assets/icon.png" width="128" height="128"/></p>
 
-Reading Log keep track of your reading stats by parsing the local system logs on your jailbroken Kindle.  
+Reading Log keeps track of your reading stats by parsing the local system logs on your jailbroken Kindle.  
 
 <p align="center">
     <img src=".github/assets/books/today.png" width="250" alt="Today" />
@@ -10,7 +10,7 @@ Reading Log keep track of your reading stats by parsing the local system logs on
     <img src=".github/assets/rhythm/year.png" width="250" alt="Year" />
 </p>
 
-It does not run anything extra in the background or capture any data by itself, it only parses what are already on the Kindle when you start the app. It works best on firmwares older than 5.19, because those system logs are better known. It will likely not work well on newer ones as Amazon keeps changing the logs in recent updates. If you want me to diagnose your specific firmware, post the data in an issue by following the instruction [here](https://github.com/huangziwei/readinglog/tree/main/scripts). 
+It does not run anything extra in the background or capture any data by itself, it only parses what are already on the Kindle when you start the app. It works best on firmwares older than 5.19, because those system logs are better known. It will likely not work well on newer ones as Amazon keeps changing the logs in recent updates. If you want me to diagnose your specific firmware, go to the last page of `config` in the app, tap `write dumplogs.zip` button and then post it in an issue. 
 
 ## Install
 
