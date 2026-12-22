@@ -2,6 +2,8 @@
 //! lines tall: when the backup was written and what it weighs above what it
 //! holds. Every row raises a question of its own.
 
+use crate::backup::Backup;
+use crate::lang::Strings;
 use crate::ui::chrome;
 use crate::ui::paint::{self, INK, LIGHT, Rect, WHITE};
 
@@ -19,15 +21,23 @@ pub struct Row {
     /// When it was written, else the file's own name.
     pub when: String,
     pub size: String,
-    /// What it holds, and whether the record holds all of it.
+    /// What it holds: its sittings, and the days they run from and to.
     pub holds: String,
 }
 
-/// What the list states on its heading: how many backups, and their weight.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// One backup on the list: the file a tap on it acts on, and its two lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
-    pub rows: Vec<Row>,
-    pub said: String,
+    pub backup: Backup,
+    pub row: Row,
+}
+
+/// What the heading states of `listed`: how many backups, and their weight.
+fn said(listed: &[Listed], s: &Strings) -> String {
+    let weight = listed.iter().map(|one| one.backup.bytes).sum();
+    s.n_files
+        .replace("{n}", &listed.len().to_string())
+        .replace("{size}", &super::config::bytes(weight))
 }
 
 /// The height one backup's two lines take, air included.
@@ -53,7 +63,7 @@ pub fn per_page(cx: &mut Ctx, area: Rect) -> usize {
 }
 
 /// Draw `listed` over `area`, from the row at `from`.
-pub fn draw(cx: &mut Ctx, area: Rect, listed: &Listed, from: usize) {
+pub fn draw(cx: &mut Ctx, area: Rect, listed: &[Listed], from: usize) {
     let theme = cx.theme;
     cx.hit(Hit::BackupsClose, area);
 
@@ -62,9 +72,9 @@ pub fn draw(cx: &mut Ctx, area: Rect, listed: &Listed, from: usize) {
     let step = row_height(cx);
     let fits = per_page(cx, area);
     // Every page opens on a row `fits` divides, and none opens past the last.
-    let last = listed.rows.len().saturating_sub(1) / fits * fits;
+    let last = listed.len().saturating_sub(1) / fits * fits;
     let from = (from / fits * fits).min(last);
-    let showing = listed.rows.len().saturating_sub(from).min(fits).max(1);
+    let showing = listed.len().saturating_sub(from).min(fits).max(1);
 
     cx.text.set_px(theme.head_px);
     let head_h = cx.text.line_height() as i32;
@@ -81,19 +91,20 @@ pub fn draw(cx: &mut Ctx, area: Rect, listed: &Listed, from: usize) {
 
     let inner = panel.inset(pad);
     let (heads, rest) = inner.split_top(head_h + theme.gap * 2);
-    head(cx, heads, &listed.said);
+    let said = said(listed, cx.s());
+    head(cx, heads, &said);
 
     let (list, feet) = rest.split_top(step * showing as i32 + theme.gap * 2);
-    for (at, row) in listed.rows.iter().skip(from).take(showing).enumerate() {
+    for (at, one) in listed.iter().skip(from).take(showing).enumerate() {
         let box_ = Rect::new(list.x, list.y + step * at as i32, list.w, step);
-        backup(cx, box_, row);
+        backup(cx, box_, &one.row);
         cx.hit(Hit::Restore(from + at), box_);
         if at + 1 < showing {
             let rule = cx.theme.rule();
             paint::hline(cx.fb, box_.x, box_.bottom(), box_.w, LIGHT, rule);
         }
     }
-    foot(cx, feet, from, fits, listed.rows.len());
+    foot(cx, feet, from, fits, listed.len());
 }
 
 /// The heading, with the figure the list is measured in at its right end.

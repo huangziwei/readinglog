@@ -29,7 +29,7 @@ use crate::view::{self, Ctx, Hit, State};
 /// `BANNER_REDRAW`: the shortest time between two repaints of the update banner.
 const BANNER_REDRAW: Duration = Duration::from_millis(700);
 
-/// `OUTCOME_LINGER`: how long an update's last word stays up, a tap ending it sooner.
+/// `OUTCOME_LINGER`: how long an outcome banner stays up, a tap ending it sooner.
 const OUTCOME_LINGER: Duration = Duration::from_secs(12);
 
 pub struct App {
@@ -48,6 +48,8 @@ pub struct App {
     colour: bool,
     /// `dir`: where the record and the backups beside it live.
     dir: std::path::PathBuf,
+    /// `listed`: the backups on the list, as [`App::set_backups`] read them.
+    listed: Vec<view::backups::Listed>,
     /// `hits`: where every touchable thing was on the last frame.
     hits: Vec<(Hit, crate::ui::paint::Rect)>,
     /// `keyboard`: whether the on-screen keyboard stands, as [`App::reconcile_keyboard`] sets it.
@@ -87,6 +89,7 @@ impl App {
             stats,
             colour,
             dir: std::path::PathBuf::from(crate::record::RECORD_DIR),
+            listed: Vec::new(),
             state: State {
                 // `settings_scope`, the list the last launch's search showed.
                 scope: settings_scope,
@@ -108,7 +111,7 @@ impl App {
     }
 
     /// `follow_record` takes the notes and corrections written into the record's file since this
-    /// app last read or wrote it, once each [`FOLLOW_EVERY`]; answers whether anything moved.
+    /// app last read or wrote it, once each [`FOLLOW_EVERY`], and answers whether anything moved.
     fn follow_record(&mut self) -> bool {
         if self.followed.is_some_and(|at| at.elapsed() < FOLLOW_EVERY) {
             return false;
@@ -173,7 +176,7 @@ impl App {
         self.theme = Theme::sized(self.theme.screen.w as u32, self.theme.screen.h as u32, size);
     }
 
-    /// `took_size`: Size `theme` again to `fb` and the stored `text_size`.
+    /// `took_size` sizes `theme` again to `fb` and the stored `text_size`.
     fn took_size(&mut self, fb: &Framebuffer) {
         self.theme = Theme::sized(fb.var.xres, fb.var.yres, self.settings.text_size);
     }
@@ -196,13 +199,13 @@ impl App {
         self.build_stats();
     }
 
-    /// `set_stats_from` takes the stats from `from`, and total again.
+    /// `set_stats_from` takes the stats from `from`, and totals them again.
     pub fn set_stats_from(&mut self, from: crate::settings::StatsFrom) {
         self.settings.stats_from = from;
         self.build_stats();
     }
 
-    /// `set_uncovered` lists the books no cover can be drawn for, or leave them off the lists.
+    /// `set_uncovered` lists the books no cover can be drawn for, or leaves them off the lists.
     pub fn set_uncovered(&mut self, show: bool) {
         self.settings.show_uncovered = show;
     }
@@ -236,13 +239,13 @@ impl App {
         self.state.book = book;
     }
 
-    /// `ask` puts a question up over the book it names, or take one down.
+    /// `ask` puts a question up over the book it names, or takes one down.
     pub fn ask(&mut self, asked: Option<(usize, view::Ask)>) {
         self.state.asked = asked;
     }
 
     /// `ask_about` puts one of the config page's questions up, gathering the figures it states, or
-    /// take one down.
+    /// takes one down.
     pub fn ask_about(&mut self, about: Option<view::Act>) {
         match about {
             Some(about) => {
@@ -257,10 +260,13 @@ impl App {
         self.state.config_page = page;
     }
 
-    /// `set_backups` lists the backups over the config page, from the row at `from`, or take the
-    /// list down.
+    /// `set_backups` reads the backups and lists them over the config page, from the row at `from`,
+    /// or takes the list down.
     pub fn set_backups(&mut self, from: Option<usize>) {
         self.state.backups = from;
+        if from.is_some() {
+            self.listed = view::config::Summary::listed(&self.dir, self.lang);
+        }
     }
 
     /// `set_book_tab` draws the open book at `tab`, whatever it was left on, with its journal
@@ -315,23 +321,23 @@ impl App {
         self.state.books_from = 0;
     }
 
-    /// `set_sort_way` runs that order `way`.
+    /// `set_sort_way` lists the books from `way`'s end of their order.
     pub fn set_sort_way(&mut self, way: crate::view::Way) {
         self.state.sort_way = way;
         self.state.books_from = 0;
     }
 
-    /// `set_search` puts a search up over the Books screen, or take one down.
+    /// `set_search` puts a search up over the Books screen, or takes one down.
     pub fn set_search(&mut self, search: Option<view::Search>) {
         self.state.search = search;
     }
 
-    /// `set_book_search` puts one up over the open book's own screen, or take it down.
+    /// `set_book_search` puts a search up over the open book's own screen, or takes one down.
     pub fn set_book_search(&mut self, search: Option<view::Search>) {
         self.state.book_search = search;
     }
 
-    /// `set_scope`: which list that search names.
+    /// `set_scope` points the Books screen's search at the list `scope` names.
     pub fn set_scope(&mut self, scope: Scope) {
         self.state.scope = scope;
     }
@@ -391,7 +397,7 @@ impl App {
                     eprintln!("lipc: {} is open", service.name());
                     self.lipc = Some(service);
                 }
-                // `Err`: keys reach the app over X alone.
+                // `Err` leaves `lipc` at `None`, and every key to `App::typed`.
                 Err(err) => eprintln!("?? lipc: {err:#} — Latin typing only"),
             }
         }
@@ -471,13 +477,13 @@ impl App {
         &self.stats
     }
 
-    /// `draw` draws the whole screen and present it.
+    /// `draw` draws the whole screen and presents it.
     pub fn draw(&mut self, fb: &mut Framebuffer) -> Result<()> {
         self.reconcile_keyboard(fb.on_screen());
         let settings = self.settings.clone();
         let colour = self.colour;
         let state = self.state.clone();
-        // `backup::list` runs on the frame that draws its row.
+        // `summary`: gathered on the frames that draw the config page, empty on the rest.
         let summary = match state.tab == Tab::Config && state.book.is_none() {
             true => view::config::Summary::of(
                 &self.record,
@@ -487,10 +493,10 @@ impl App {
             ),
             false => view::config::Summary::default(),
         };
-        // `listed`: every backup opened once, on the frame that lists them.
+        // `listed`: the backups `set_backups` last read, while the list is up.
         let listed = match state.backups.is_some() {
-            true => view::config::Summary::listed(&self.dir, &self.record, self.lang),
-            false => view::backups::Listed::default(),
+            true => self.listed.clone(),
+            false => Vec::new(),
         };
         self.frame(fb, &mut |cx, area| match state.book {
             Some(index) => {
@@ -521,9 +527,8 @@ impl App {
         })
     }
 
-    /// `body` in the content box, under the tab strip, presented in one update.
-    ///
-    /// [`App::draw`] fills it with the screen `state` names.
+    /// `frame` draws `body` in the content box and `chrome::tabs` in the strip under it, and
+    /// presents both in one update.
     pub fn frame(
         &mut self,
         fb: &mut Framebuffer,
@@ -567,9 +572,9 @@ impl App {
         Ok(())
     }
 
-    /// `update` goes looking for a newer release, over the whole screen: `worker` downloads while
-    /// this drains `input`, repaints the banner as steps arrive, and sets the flag `worker` reads
-    /// between chunks.
+    /// `update` goes looking for a newer release, over the whole screen: `worker` downloads, and
+    /// `update` drains `input`, repaints the banner as steps arrive, and sets the `cancel` that
+    /// `worker` reads between chunks.
     fn update(&mut self, fb: &mut Framebuffer, input: &mut Input) -> Result<()> {
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel::<Doing>();
@@ -584,7 +589,7 @@ impl App {
         self.doing(fb, doing, true)?;
         let mut painted = Instant::now();
         let mut stale = false;
-        // `stopping`: While `stopping`, a later `doing` leaves `stale` false.
+        // `stopping`: whether `cancel` is set, a step after it leaving `stale` false.
         let mut stopping = false;
 
         loop {
@@ -601,13 +606,12 @@ impl App {
             if worker.is_finished() {
                 break;
             }
-            // `due` is when the next repaint falls, never a whole
-            // `BANNER_REDRAW` from here.
+            // `due`: when a `stale` banner may be repainted, or one `BANNER_REDRAW` from here.
             let due = match stale {
                 true => painted + BANNER_REDRAW,
                 false => Instant::now() + BANNER_REDRAW,
             };
-            // `TouchEvent::Up` anywhere stops it, the banner being the whole screen.
+            // `TouchEvent::Up` anywhere on the screen stops a `doing` that is `stoppable`.
             if let InputEvent::Touch(TouchEvent::Up { .. }) = input.next_deadline(Some(due))?
                 && doing.stoppable()
                 && !cancel.swap(true, Ordering::Relaxed)
@@ -619,8 +623,7 @@ impl App {
             }
         }
 
-        // `worker` moves the new copy in as its last step, and every step of
-        // that answers.
+        // `Failure::NotPlaced`: the outcome of a `worker` that panicked.
         let outcome = worker
             .join()
             .unwrap_or(Outcome::Failed(update::Failure::NotPlaced));
@@ -633,9 +636,8 @@ impl App {
         self.hold(input, OUTCOME_LINGER)
     }
 
-    /// `banner`: one frame of an update banner, over the whole screen. `headline` and `note` are
-    /// what [`Doing::banner`] and [`Outcome::banner`] answer; `step` is the way out while there is
-    /// one.
+    /// `banner` draws one frame of a banner over the whole screen: `headline`, `note` under it, and
+    /// `step`, a count or the way out, under both. `first` is `true` on the frame that raises it.
     pub fn banner(
         &mut self,
         fb: &mut Framebuffer,
@@ -653,8 +655,8 @@ impl App {
         crate::ui::splash::show(fb, &mut self.text, &self.theme, &said, first)
     }
 
-    /// [`App::banner`] at one step of a running update, offering the way out
-    /// where [`Doing::stoppable`].
+    /// `doing` draws [`App::banner`] at one step of a running update, with the way out where
+    /// [`Doing::stoppable`].
     fn doing(&mut self, fb: &mut Framebuffer, doing: Doing, first: bool) -> Result<()> {
         let (headline, note) = doing.banner(self.lang.strings());
         let step = match doing.stoppable() {
@@ -682,13 +684,13 @@ impl App {
         self.draw(fb)?;
         let mut down: Option<(u32, u32)> = None;
         loop {
-            // `EVIOCGRAB` is exclusive against the X server.
+            // `set_keyboard` lets go of the touchscreen while the on-screen keyboard stands.
             input.set_keyboard(self.keyboard);
-            // `fb.raw_fd()` carries X's `KeyPress`, the lipc socket each commit.
+            // `fb.raw_fd()` carries each key pressed, `s.raw_fd()` each text the keyboard commits.
             input.watch([fb.raw_fd(), self.lipc.as_ref().map(|s| s.raw_fd())]);
             match input.event()? {
-                // `follow_orientation_now` maps the `Up` this stroke ends on; a `Down`
-                // behind a change is dropped, leaving a tap at its `Up`.
+                // `follow_orientation_now` maps the `Up` this stroke ends on. `down` is `None`
+                // behind a change, leaving a tap at its `Up`.
                 InputEvent::Touch(TouchEvent::Down { x, y }) => {
                     down = match input.follow_orientation_now() || self.under_keyboard(y as i32) {
                         true => None,
@@ -730,7 +732,7 @@ impl App {
                         Action::Nothing => {}
                     }
                 }
-                // `eink::touch` raises this under an `EVIOCGRAB`.
+                // `TouchEvent::Screenshot`: two fingers in opposite corners.
                 InputEvent::Touch(TouchEvent::Screenshot) => {
                     down = None;
                     match screenshot::capture(fb) {
@@ -767,7 +769,7 @@ impl App {
                     match pump.covered {
                         // `Some(true)`: covered, drawing nothing.
                         Some(true) => {}
-                        // `Some(false)`: uncovered, drawn without an `Expose`.
+                        // `Some(false)`: uncovered, drawn whatever `pump.repaint` holds.
                         Some(false) => self.draw(fb)?,
                         None if pump.repaint || typed || followed => self.draw(fb)?,
                         None => {}
@@ -777,8 +779,8 @@ impl App {
         }
     }
 
-    /// `open` writes down a request for a book `BookStat::can_open` takes, and leave;
-    /// `bin/readinglog.sh` makes the call once this process is gone.
+    /// `open` writes down a request for a book `BookStat::can_open` takes, through `open::ask`, and
+    /// answers `Action::Quit`: the book opens once this process is gone.
     fn open(&mut self, index: usize, at: crate::open::At) -> Action {
         let Some(book) = self.stats.books.get(index).filter(|b| b.can_open()) else {
             return Action::Nothing;
@@ -797,8 +799,8 @@ impl App {
     }
 
     /// `set_finished` sets `Book::finished` on the book at `index`, its paper book's mark off with
-    /// its own, totals the record again and writes it out; a failed `save` leaves the mark in
-    /// `stats` and off the disk.
+    /// its own, totals the record again and writes it out. `Record::keep` failing leaves the mark
+    /// in `stats` and off the disk.
     fn set_finished(&mut self, index: usize, on: bool) -> Action {
         let Some(book) = self.stats.books.get(index) else {
             return Action::Nothing;
@@ -816,8 +818,8 @@ impl App {
         Action::Redraw
     }
 
-    /// `hand_over_mark` hands `read` to `mark::set`, writing down the `p_readState` a taken call
-    /// leaves and keeping the record's own where `mark::set` refuses.
+    /// `hand_over_mark` hands `read` to `mark::set`, and notes what `read_state_for` answers for it
+    /// on the record where the call is taken.
     fn hand_over_mark(&mut self, extent: i64, key: &str, cde_type: &str, read: bool) {
         if crate::mark::set(key, cde_type, read) {
             self.record
@@ -843,13 +845,13 @@ impl App {
         match ask {
             view::Ask::Restart => self.restart(index),
             view::Ask::Mark(on) => self.set_finished(index, on),
-            // `Hit::ClearBook` and `Hit::ForgetBook` answer `Ask::Clear`.
+            // `Ask::Clear` is answered by `Hit::ClearBook` and `Hit::ForgetBook`.
             view::Ask::Clear => Action::Redraw,
         }
     }
 
     /// `restart`: the book at `index` gives up its progress and its mark, a paper book joined to it
-    /// setting its reading aside with it, then opens through `open::uri`.
+    /// setting its reading aside with it, then opens at `open::At::Beginning`.
     fn restart(&mut self, index: usize) -> Action {
         if let Some(book) = self.stats.books.get(index) {
             let (extent, key, cde_type) =
@@ -894,7 +896,7 @@ impl App {
             Hit::Restart(index) => return self.put(index, view::Ask::Restart),
             Hit::Answer => return self.answer(),
             Hit::Dismiss => {
-                // `asked`: Whichever question stands: the book's, or the config page's.
+                // `asked`: the book's question. `confirmed`: the config page's.
                 let asked = self.state.asked.take().is_some();
                 let confirmed = self.state.confirm.take().is_some();
                 if !asked && !confirmed {
@@ -938,7 +940,7 @@ impl App {
                     return Action::Nothing;
                 }
                 self.settings.stats_from = pick;
-                // `stats` holds every total on every screen.
+                // `build_stats` totals every screen again.
                 self.build_stats();
                 self.settings.save();
             }
@@ -947,7 +949,7 @@ impl App {
                     return Action::Nothing;
                 }
                 self.settings.sitting_floor = pick;
-                // `stats` holds every total on every screen.
+                // `build_stats` totals every screen again.
                 self.build_stats();
                 self.state.books_from = 0;
                 self.state.list_from = 0;
@@ -958,7 +960,7 @@ impl App {
                     return Action::Nothing;
                 }
                 self.settings.show_unidentified = pick;
-                // `stats` holds every total on every screen.
+                // `build_stats` totals every screen again.
                 self.build_stats();
                 self.state.books_from = 0;
                 self.state.list_from = 0;
@@ -969,7 +971,7 @@ impl App {
                     return Action::Nothing;
                 }
                 self.settings.show_uncovered = pick;
-                // `show_uncovered` lengthens or shortens both lists: each opens at its head.
+                // `books_from` and `list_from`: a list `pick` lengthens or cuts opens at its head.
                 self.state.books_from = 0;
                 self.state.list_from = 0;
                 self.settings.save();
@@ -1119,7 +1121,7 @@ impl App {
                     return Action::Nothing;
                 };
                 if search.query.is_empty() {
-                    // `query` empty takes the search off.
+                    // `slot` gives up a search with nothing typed into it.
                     *slot = None;
                 } else {
                     search.query.clear();
@@ -1151,7 +1153,7 @@ impl App {
                 return self.ask_question(view::Act::Reset(keep));
             }
             Hit::BackUp => return Action::BackingUp,
-            Hit::Backups => self.state.backups = Some(0),
+            Hit::Backups => self.set_backups(Some(0)),
             Hit::BackupsPage(at) => self.state.backups = Some(at),
             Hit::BackupsClose => self.state.backups = None,
             Hit::Restore(at) => {
@@ -1190,7 +1192,7 @@ impl App {
                 }
                 self.state.books_from = 0;
             }
-            // `App::acting` carries these out, holding `fb`.
+            // `Action::Acting`: `App::acting` carries each of these out, holding `fb`.
             Hit::ResetDone(keep) => return Action::Acting(view::Act::Reset(keep)),
             Hit::Restored(at) => return Action::Acting(view::Act::Restore(at)),
             Hit::Rebuilt => return Action::Acting(view::Act::Rebuild),
@@ -1241,7 +1243,7 @@ impl App {
         Action::Redraw
     }
 
-    /// `set_dir` draws and act against a record outside [`crate::record::RECORD_DIR`].
+    /// `set_dir` draws and acts against a record outside [`crate::record::RECORD_DIR`].
     pub fn set_dir(&mut self, dir: std::path::PathBuf) {
         self.dir = dir;
     }
@@ -1264,8 +1266,7 @@ impl App {
                 about,
                 sittings: held,
                 books: self.stats.book_count(),
-                // `bytes`: the backup's weight, the record's off its file, or the room
-                // `covers::sweep` returns.
+                // `bytes`: what the backup is going to weigh, or what the covers give back.
                 bytes: match keep {
                     true => covers + record_bytes(self.dir()),
                     false => covers,
@@ -1277,12 +1278,10 @@ impl App {
                 ),
             },
             view::Act::Restore(at) => {
-                let held = crate::backup::list(self.dir());
-                let Some(backup) = held.get(at) else {
+                let Some(backup) = self.backup_at(at) else {
                     return Action::Nothing;
                 };
-                // `peek` once for the figures the question states, `inside` totalled whole and
-                // drawn as the screens draw it.
+                // `inside`: the backup's own record, totalled whole for the figures stated.
                 let inside = crate::backup::peek(&backup.path).unwrap_or_default();
                 let held = crate::stats::Stats::drawn(
                     &inside,
@@ -1339,20 +1338,20 @@ impl App {
             view::Act::Diagnose => return self.diagnose(fb, input, &headline, &note),
         }
         self.relearn();
-        // `Input::discard`: the page the act leaves behind never took what was tapped while it ran.
+        // `discard` drops what was tapped while `act` ran.
         input.discard()
     }
 
-    /// `library::read` through `Record::remember`, then every source that identifies a book the
-    /// library cannot, then `Record::keep_covers` and `Stats::build`. `relearn` answers the end
-    /// positions the sources past the library identified.
+    /// `relearn` puts `library::read` through `Record::remember`, then every source that identifies
+    /// a book the library cannot, then runs `Record::keep_covers` and `build_stats`. `relearn`
+    /// answers the end positions the sources past the library identified.
     fn relearn(&mut self) -> usize {
         let books = crate::library::read();
         let dir = self.dir.clone();
         let stated = self.record.remember(&books);
-        // `sources` and `gate` are dropped, and set again from what this pass reads.
         let clips = std::path::Path::new(crate::clippings::CLIPPINGS_FILE);
         let documents = std::path::Path::new(crate::sidecar::DOCUMENTS_DIR);
+        // `sources` and `gate` are dropped, and set again from what this pass reads.
         self.record.sources = None;
         self.record.gate = None;
         let survey = crate::sidecar::survey(documents);
@@ -1411,29 +1410,40 @@ impl App {
                 s.back_up_failed.to_string()
             }
         };
-        // A tap made while the backup was written would take the outcome down as it went up.
+        // `discard` drops what was tapped while the backup was written.
         input.discard()?;
         self.banner(fb, &headline, &[said], "", true)?;
         self.hold(input, OUTCOME_LINGER)
     }
 
-    /// `delete_backup` takes one backup off disk, by its place in `backup::list`.
+    /// `backup_at`: the backup `at` places down the list that is up, or down `backup::list` where
+    /// none is.
+    fn backup_at(&self, at: usize) -> Option<crate::backup::Backup> {
+        match self.state.backups.is_some() {
+            true => self.listed.get(at).map(|one| one.backup.clone()),
+            false => crate::backup::list(self.dir()).into_iter().nth(at),
+        }
+    }
+
+    /// `delete_backup` takes the backup `at` places down the list off disk, and its row with it.
     fn delete_backup(&mut self, at: usize) {
-        let held = crate::backup::list(self.dir());
-        let Some(backup) = held.get(at) else {
+        let Some(backup) = self.backup_at(at) else {
             return;
         };
         match crate::backup::remove(&backup.path) {
             Ok(()) => eprintln!("backup: {} is gone", backup.path.display()),
             Err(err) => eprintln!("!! backup: {} stands — {err}", backup.path.display()),
         }
-        // `held.len() <= 1`: the last backup gone, the list comes down.
-        if held.len() <= 1 {
+        // `listed` keeps a row as long as its file, `state.backups` the list as long as a row.
+        if !backup.path.exists() {
+            self.listed.retain(|one| one.backup.path != backup.path);
+        }
+        if self.listed.is_empty() {
             self.state.backups = None;
         }
     }
 
-    /// `reset`: empty the record, keeping a backup of it first under `keep`.
+    /// `reset` empties the record, keeping a backup of it first under `keep`.
     fn reset(&mut self, keep: bool) {
         let keeping = match keep {
             true => crate::backup::Keep::Backup,
@@ -1453,14 +1463,12 @@ impl App {
     /// `restore` folds the backup at `at` in the list back into the record, counting the files
     /// coming out of it onto the banner.
     fn restore(&mut self, fb: &mut Framebuffer, headline: &str, note: &[String], at: usize) {
-        let held = crate::backup::list(self.dir());
-        let Some(backup) = held.get(at) else {
+        let Some(crate::backup::Backup { path, .. }) = self.backup_at(at) else {
             return;
         };
-        let path = backup.path.clone();
         let dir = self.dir.clone();
-        // `backup::restore` holds `self.record`, `App::banner` holds `self`.
         let counting = self.lang.strings().step_files;
+        // `record` is out of `self` while `backup::restore` runs: `App::banner` borrows `self`.
         let mut record = std::mem::take(&mut self.record);
         let mut painted = usize::MAX;
         let restored = crate::backup::restore(&dir, &path, &mut record, &mut |done, total| {
@@ -1528,7 +1536,7 @@ impl App {
             let step = crate::ui::splash::step(s.step_logs, done, total);
             let _ = self.banner(fb, headline, note, &step, false);
         });
-        // A tap made while the script ran would take the outcome down as it went up.
+        // `discard` drops what was tapped while the script ran.
         input.discard()?;
         let said = match written {
             Ok(bytes) => {
@@ -1558,7 +1566,7 @@ impl App {
     }
 
     /// `clear_book` puts one book's reading back to zero, taking the book with it under `forget`,
-    /// once `backup::keep_book` has written it; a failed write clears nothing.
+    /// once `backup::keep_book` has written it, and clears nothing where that write fails.
     fn clear_book(&mut self, index: usize, forget: bool) -> Action {
         self.state.asked = None;
         let Some(book) = self.stats.books.get(index) else {
@@ -1577,7 +1585,7 @@ impl App {
         };
         eprintln!("clear: {went} sittings, forget {forget}");
         self.save_record("clear");
-        // `Stats::books` drops a book with no sittings.
+        // `state.book` closes: `build_stats` drops a book with no sittings.
         self.state.book = None;
         self.covers.forget();
         self.build_stats();
@@ -1731,7 +1739,7 @@ impl App {
             return self.through_book(at, by);
         }
         match self.state.tab {
-            // `config::draw` clamps `config_page` to the pages it has.
+            // `config_page` is clamped to the pages there are by `config::draw`.
             Tab::Config => {
                 let at = self.state.config_page as i64;
                 self.state.config_page = (at + by).max(0) as usize;
@@ -1802,7 +1810,6 @@ impl App {
                 Action::Redraw
             }
             Tab::Books => {
-                // `rows_per_page` states the step.
                 let chips = !self.stats.books.is_empty();
                 let area =
                     view::books::list_box(&self.theme, chrome::content_box(&self.theme), chips);
@@ -1862,10 +1869,90 @@ fn now() -> String {
     date::stamp(day, secs)
 }
 
-/// `record_bytes`: what the record takes on disk, read off the file; zero where there is none to
-/// read, which is what a record never saved weighs.
+/// `record_bytes`: what the record's file takes on disk, zero where there is none to read.
 fn record_bytes(dir: &std::path::Path) -> u64 {
     std::fs::metadata(crate::record::Record::file(dir))
         .map(|m| m.len())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backup::{self, tests as kept};
+
+    /// `listing`: an app over a record with two backups beside it, their list up over the config
+    /// page, or `None` where no face is found to draw with.
+    fn listing(name: &str) -> Option<App> {
+        let text = TextRenderer::load(24.0).ok()?;
+        let dir = kept::scratch(name);
+        let record = kept::read_one(&dir);
+        for stamp in ["260810:120000", "260811:120000"] {
+            backup::keep_record(&dir, &record, stamp, false).expect("a backup");
+        }
+        let mut app = App::new(record, Theme::for_screen(1264, 1680), text);
+        app.set_dir(dir);
+        app.show(Tab::Config, None);
+        app.set_backups(Some(0));
+        Some(app)
+    }
+
+    /// `draw` takes its rows off `listed`, and a backup written beside them joins the list on the
+    /// next `set_backups`.
+    #[test]
+    fn a_frame_reads_no_backup() {
+        let Some(mut app) = listing("app-frame") else {
+            return;
+        };
+        let mut fb = Framebuffer::offscreen(1264, 1680);
+        let mut rows = |app: &mut App| {
+            app.draw(&mut fb).expect("a frame");
+            let row = |(hit, _): &&(Hit, _)| matches!(hit, Hit::Restore(_));
+            app.hits().iter().filter(row).count()
+        };
+        assert_eq!(rows(&mut app), 2);
+        backup::keep_record(&app.dir, &app.record, "260812:120000", false).expect("a backup");
+        assert_eq!(rows(&mut app), 2, "the frame read the backups again");
+        app.set_backups(Some(0));
+        assert_eq!(rows(&mut app), 3);
+    }
+
+    /// `delete_backup` takes the backup the row was drawn from, whatever is written beside it.
+    #[test]
+    fn a_row_answers_for_the_backup_it_was_drawn_from() {
+        let Some(mut app) = listing("app-row") else {
+            return;
+        };
+        backup::keep_record(&app.dir, &app.record, "260812:120000", false).expect("a backup");
+        app.delete_backup(1);
+        let held: Vec<String> = backup::list(&app.dir)
+            .into_iter()
+            .map(|b| b.stamp)
+            .collect();
+        assert_eq!(held, ["260812-120000", "260811-120000"]);
+        assert_eq!(app.listed.len(), 1);
+        assert_eq!(app.state.backups, Some(0), "the list went with a row left");
+
+        app.delete_backup(0);
+        assert_eq!(app.state.backups, None, "the list stands with no row left");
+    }
+
+    /// `tapped` on `Hit::Backups` puts the list up, with a row for each backup.
+    #[test]
+    fn a_tap_on_restore_puts_the_list_up() {
+        let Some(mut app) = listing("app-tap") else {
+            return;
+        };
+        app.set_backups(None);
+        let mut fb = Framebuffer::offscreen(1264, 1680);
+        app.draw(&mut fb).expect("a frame");
+        let (_, chip) = (app.hits().iter())
+            .find(|(hit, _)| *hit == Hit::Backups)
+            .expect("the chip");
+        let (x, y) = (chip.x + chip.w / 2, chip.y + chip.h / 2);
+        assert!(matches!(app.tapped(x, y), Action::Redraw));
+        app.draw(&mut fb).expect("a frame");
+        let row = |(hit, _): &&(Hit, _)| matches!(hit, Hit::Restore(_));
+        assert_eq!(app.hits().iter().filter(row).count(), 2);
+    }
 }

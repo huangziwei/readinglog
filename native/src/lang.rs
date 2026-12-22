@@ -376,8 +376,6 @@ pub struct Strings {
     pub backup_silent: &'static str,
     /// `backup_holds`: a row's second line, `{n}` sittings from `{from}` to `{to}`.
     pub backup_holds: &'static str,
-    /// `backup_whole`: the note where the record holds all of it.
-    pub backup_whole: &'static str,
     /// `back_up_doing`: the banner over writing a backup, and what it came to.
     pub back_up_doing: &'static str,
     pub back_up_done: &'static str,
@@ -645,7 +643,6 @@ const ENGLISH: Strings = Strings {
     close: "Close",
     backup_silent: "States nothing about itself",
     backup_holds: "{n} sittings · {from} to {to}",
-    backup_whole: "all of it in the record",
     back_up_doing: "Writing a copy of the record.",
     back_up_done: "Backed up to {file}, {size}.",
     back_up_failed: "Nothing was written.",
@@ -918,7 +915,6 @@ const GERMAN: Strings = Strings {
     close: "Schließen",
     backup_silent: "Sagt nichts über sich selbst",
     backup_holds: "{n} Sitzungen · {from} bis {to}",
-    backup_whole: "alles davon in der Aufzeichnung",
     back_up_doing: "Eine Kopie der Aufzeichnung wird geschrieben.",
     back_up_done: "Gesichert in {file}, {size}.",
     back_up_failed: "Es wurde nichts geschrieben.",
@@ -1195,7 +1191,6 @@ const JAPANESE: Strings = Strings {
     close: "閉じる",
     backup_silent: "内容の記載なし",
     backup_holds: "{n} 回 · {from}〜{to}",
-    backup_whole: "すべて記録済み",
     back_up_doing: "記録のコピーを書き出しています。",
     back_up_done: "{file} にバックアップしました（{size}）。",
     back_up_failed: "何も書き出されませんでした。",
@@ -1450,7 +1445,6 @@ const SIMPLIFIED: Strings = Strings {
     close: "关闭",
     backup_silent: "未说明内容",
     backup_holds: "{n} 次阅读 · {from} 至 {to}",
-    backup_whole: "已全部读回记录",
     back_up_doing: "正在写出记录的副本。",
     back_up_done: "已备份至 {file}，{size}。",
     back_up_failed: "未写出任何内容。",
@@ -1712,7 +1706,6 @@ const TRADITIONAL: Strings = Strings {
     close: "關閉",
     backup_silent: "未說明內容",
     backup_holds: "{n} 次閱讀 · {from} 至 {to}",
-    backup_whole: "已全部讀回記錄",
     back_up_doing: "正在寫出記錄的副本。",
     back_up_done: "已備份至 {file}，{size}。",
     back_up_failed: "未寫出任何內容。",

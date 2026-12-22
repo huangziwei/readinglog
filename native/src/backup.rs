@@ -2,6 +2,7 @@
 //! `covers::COVERS_DIR` held when [`keep_record`] wrote it. [`restore`] merges
 //! one into a [`Record`].
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::covers;
@@ -451,21 +452,34 @@ pub fn restore(
 /// sitting under its start, or under its close from a start no later, as
 /// `Record::merge` keeps one.
 pub fn holds(record: &Record, inside: &Record) -> bool {
+    let mut starts: HashSet<(i64, &str)> = HashSet::with_capacity(record.sittings.len());
+    // `closes`: the earliest start among the sittings closing on each second.
+    let mut closes: HashMap<(i64, &str), &str> = HashMap::with_capacity(record.sittings.len());
+    for s in &record.sittings {
+        starts.insert((s.end_position, &s.started_at));
+        let earliest = closes
+            .entry((s.end_position, &s.ended_at))
+            .or_insert(&s.started_at);
+        *earliest = (*earliest).min(&s.started_at);
+    }
+    let ends: HashSet<&(i64, i64)> = record.ends.iter().collect();
+    let books: HashSet<(i64, &str)> = record
+        .books
+        .iter()
+        .map(|b| (b.extent, b.cde_key.as_str()))
+        .collect();
     let sitting = |a: &crate::log::sitting::Sitting| {
-        record.sittings.iter().any(|s| {
-            s.end_position == a.end_position
-                && (s.started_at == a.started_at
-                    || (s.ended_at == a.ended_at && s.started_at <= a.started_at))
-        })
+        starts.contains(&(a.end_position, a.started_at.as_str()))
+            || closes
+                .get(&(a.end_position, a.ended_at.as_str()))
+                .is_some_and(|earliest| *earliest <= a.started_at.as_str())
     };
     inside.sittings.iter().all(sitting)
-        && inside.ends.iter().all(|e| record.ends.contains(e))
-        && inside.books.iter().all(|b| {
-            record
-                .books
-                .iter()
-                .any(|h| h.extent == b.extent && h.cde_key == b.cde_key)
-        })
+        && inside.ends.iter().all(|e| ends.contains(e))
+        && inside
+            .books
+            .iter()
+            .all(|b| books.contains(&(b.extent, b.cde_key.as_str())))
 }
 
 /// Take the backup at `at` off disk. The one call that deletes one.
@@ -513,11 +527,11 @@ fn covers_under(dir: &Path) -> Vec<(String, PathBuf)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::record::HEADER;
 
-    fn scratch(name: &str) -> PathBuf {
+    pub(crate) fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("readinglog-backup-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -619,7 +633,7 @@ mod tests {
     }
 
     /// A record of one book with one sitting, and a cover on disk for it.
-    fn read_one(dir: &Path) -> Record {
+    pub(crate) fn read_one(dir: &Path) -> Record {
         let record = Record::from_text(&format!(
             "{HEADER}\n\
              m\t260810:120000\n\
@@ -815,6 +829,66 @@ mod tests {
         assert!(
             !holds(&Record::default(), &inside),
             "an empty record holds none of it"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A sitting is held under its start, and under its close from a start no
+    /// earlier than the one held; an end under both its numbers, and a book
+    /// under its extent and its key together.
+    #[test]
+    fn holds_answers_for_each_row_by_what_names_it() {
+        let of = |rows: &str| Record::from_text(&format!("{HEADER}\n{rows}"));
+        let sitting = |from: &str, to: &str| {
+            format!("s\t2026-08-07T{from}\t2026-08-07T{to}\t148207\t2400\t40\t0\ttimed\t\t\t\n")
+        };
+        let book = |extent: i64, key: &str| {
+            format!("b\t{extent}\t{key}\tA Book\tAn Author\t\t\t62.000000\t1\t\t\t0\t\t-1\tEBOK\n")
+        };
+        let record = of(&[
+            sitting("10:15:01", "10:55:43"),
+            "e\t148207\t150000\n".to_string(),
+            book(0, "B00OKPCRLG"),
+            book(0, "B0OTHER0001"),
+        ]
+        .concat());
+        let held = |rows: &str| holds(&record, &of(rows));
+
+        assert!(held(&sitting("10:15:01", "10:40:00")), "by its start");
+        assert!(held(&sitting("10:20:00", "10:55:43")), "by its close");
+        assert!(!held(&sitting("10:10:00", "10:55:43")), "an earlier start");
+        assert!(!held(&sitting("10:20:00", "10:40:00")), "neither");
+
+        assert!(held("e\t148207\t150000\n"));
+        assert!(!held("e\t148207\t150001\n"), "another book end");
+
+        assert!(held(&book(0, "B0OTHER0001")));
+        assert!(!held(&book(7, "B0OTHER0001")), "another extent");
+        assert!(!held(&book(0, "B0THIRD0001")), "another key");
+    }
+
+    /// `Summary::listed` answers newest first, each row by its backup's
+    /// [`ABOUT`]: the newer backup carries no other entry.
+    #[test]
+    fn a_row_is_read_from_about_alone() {
+        let dir = scratch("about-alone");
+        let record = read_one(&dir);
+        keep_record(&dir, &record, "260810:120000", false).expect("a backup");
+        let said = about_text(&record, "260811:120000");
+        archive::write(
+            &self::dir(&dir).join(name(Kind::Record, "260811:120000", "")),
+            &[(ABOUT.to_string(), Source::Bytes(said.as_bytes()))],
+        )
+        .expect("a backup");
+
+        let listed = crate::view::config::Summary::listed(&dir, crate::lang::Lang::English);
+        let holds = "1 sittings · 2026-08-07 to 2026-08-07";
+        assert_eq!(
+            listed
+                .iter()
+                .map(|one| (one.backup.stamp.as_str(), one.row.holds.as_str()))
+                .collect::<Vec<_>>(),
+            [("260811-120000", holds), ("260810-120000", holds)]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

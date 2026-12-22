@@ -125,7 +125,7 @@ pub enum Hit {
     BackupsPage(usize),
     /// `BackupsClose` takes the list down.
     BackupsClose,
-    /// `Restore` asks what to do with one backup, by its place in `backup::list`.
+    /// `Restore` asks what to do with one backup, by its place on the list.
     Restore(usize),
     /// `Restored` restores it.
     Restored(usize),
@@ -169,7 +169,7 @@ pub struct Confirm {
 pub enum Act {
     /// `Reset`: empty the record; the flag is whether a backup is kept.
     Reset(bool),
-    /// `Restore` restores the backup at this place in `backup::list`.
+    /// `Restore` restores the backup at this place on the list.
     Restore(usize),
     /// `Rebuild` reads every log again.
     Rebuild,
@@ -681,13 +681,14 @@ impl State {
         self.journal_entry = None;
     }
 
-    /// `go` goes to `tab`, closing any book, day or shelf open over it; answers `false` where `tab`
-    /// shows with nothing open over it.
+    /// `go` goes to `tab`, closing any book, day, shelf or list of backups open over it; answers
+    /// `false` where `tab` shows with nothing open over it.
     pub fn go(&mut self, tab: Tab) -> bool {
         if self.tab == tab
             && self.book.is_none()
             && self.asked.is_none()
             && self.confirm.is_none()
+            && self.backups.is_none()
             && !self.picked
             && self.search.is_none()
             && self.shelf == Shelf::All
@@ -701,6 +702,7 @@ impl State {
         self.book = None;
         self.asked = None;
         self.confirm = None;
+        self.backups = None;
         self.picked = false;
         self.opened_day = false;
         self.search = None;
@@ -868,6 +870,18 @@ mod tests {
         assert_eq!(date::civil_from_days(*year.start()), (2026, 1, 1));
         assert_eq!(date::civil_from_days(*year.end()), (2026, 12, 31));
         assert_eq!(year.count(), 365);
+    }
+
+    #[test]
+    fn a_tab_tapped_takes_the_list_of_backups_down() {
+        for to in [Tab::Config, Tab::Books] {
+            let mut state = State::new(third());
+            state.go(Tab::Config);
+            state.backups = Some(8);
+            assert!(state.go(to), "{to:?} left the list up");
+            assert_eq!(state.backups, None);
+            assert!(!state.go(to), "{to:?} has nothing left to close");
+        }
     }
 
     #[test]

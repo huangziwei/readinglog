@@ -1,6 +1,5 @@
-//! `poll(2)` over the touchscreen and the bezel page-button device at once,
-//! surfacing one [`InputEvent`]. The ready fd drains without blocking on the
-//! other; `Touch::next_event` answers `None` short of a boundary and re-polls.
+//! [`Input`]: `poll(2)` over the touchscreen and the bezel page-button device at once, surfacing
+//! one [`InputEvent`].
 
 use std::os::fd::RawFd;
 use std::time::{Duration, Instant};
@@ -11,33 +10,32 @@ use super::buttons::{Buttons, PageButton};
 use super::touch::{Touch, TouchEvent};
 use crate::orientation::Orientation;
 
-/// How long [`Input::event`] blocks before surfacing a `Tick`.
+/// `TICK_MS`: how long [`Input::event`] blocks before it surfaces a `Tick`.
 const TICK_MS: libc::c_int = 500;
 
-/// How long [`Input::follow_orientation`] leaves between `detect` reads.
+/// `ORIENT_POLL`: how long [`Input::follow_orientation`] leaves between `detect` reads.
 const ORIENT_POLL: Duration = Duration::from_millis(1000);
 
-/// A unified input event from either device.
+/// `InputEvent`: one event off either device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputEvent {
     Touch(TouchEvent),
     Page(PageButton),
-    /// `poll` timed out with no input.
+    /// `Tick`: the wait ran out, or a watched descriptor has something to read.
     Tick,
 }
 
 pub struct Input {
     touch: Touch,
-    /// `None` where `Buttons::open` answers none.
+    /// `buttons`: `None` where `Buttons::open` answers none.
     buttons: Option<Buttons>,
-    /// The orientation both devices are set to.
+    /// `orientation`: the one both devices are set to.
     orientation: Orientation,
-    /// When `orientation` was read; `None` asks for a read at once.
+    /// `checked`: when `orientation` was read, `None` asking for a read at once.
     checked: Option<Instant>,
-    /// [`Input::set_covered`]'s state.
+    /// `covered`: what [`Input::set_covered`] was last handed.
     covered: bool,
-    /// The descriptors to wake on beside the input devices, from
-    /// [`Input::watch`].
+    /// `watched`: the descriptors [`Input::watch`] wakes on beside the two devices.
     watched: [RawFd; 2],
 }
 
@@ -53,7 +51,7 @@ impl Input {
         }
     }
 
-    /// Sets `orientation` on `touch` and `buttons`.
+    /// `set_orientation` sets `orientation` on `touch` and `buttons`.
     pub fn set_orientation(&mut self, orientation: Orientation) {
         self.orientation = orientation;
         self.touch.set_orientation(orientation);
@@ -62,9 +60,8 @@ impl Input {
         }
     }
 
-    /// Re-reads [`Orientation::detect`] past `ORIENT_POLL` and applies a change
-    /// to both devices, answering whether one landed. A covered `Input` reads
-    /// nothing and takes the next read on the uncover.
+    /// `follow_orientation` reads [`Orientation::detect`] once each `ORIENT_POLL`, sets both
+    /// devices to a change, and answers whether there was one. `covered` holds every read off.
     pub fn follow_orientation(&mut self) -> bool {
         if self.covered {
             return false;
@@ -107,7 +104,7 @@ impl Input {
         self.touch.set_keyboard(up);
     }
 
-    /// Wake on `fds` as well as on the input devices, answering an
+    /// `watch` wakes [`Input::event`] on `fds` as well as on the two devices, with an
     /// [`InputEvent::Tick`] where one is readable.
     pub fn watch(&mut self, fds: [Option<RawFd>; 2]) {
         self.watched = fds.map(|fd| fd.unwrap_or(-1));
@@ -121,13 +118,12 @@ impl Input {
         }
     }
 
-    /// `discard` reads and drops every event queued on both devices. A tap made while an act held
-    /// the screen and read nothing was aimed at a frame since gone: it answers nothing.
+    /// `discard` reads and drops every event queued on both devices.
     pub fn discard(&mut self) -> Result<()> {
         // `Touch::next_event` answers `None` once the queue is empty: its device never blocks.
         while self.touch.next_event()?.is_some() {}
         if let Some(buttons) = self.buttons.as_mut() {
-            // The button device blocks on a read, so each is asked for first.
+            // `readable` goes before each `read_one`, whose device blocks on a read.
             while readable(buttons.raw_fd()) {
                 buttons.read_one()?;
             }
@@ -135,20 +131,17 @@ impl Input {
         Ok(())
     }
 
-    /// Block until the next event from either device (see
-    /// [`Self::next_deadline`]); the everyday call, with only the idle
-    /// `TICK_MS` wake and no arm deadline.
+    /// `event` blocks until the next event off either device, with a `Tick` each `TICK_MS`.
     pub fn event(&mut self) -> Result<InputEvent> {
         self.next_deadline(None)
     }
 
-    /// [`Self::event`] with an [`InputEvent::Tick`] at `deadline`, past a busy
-    /// touch fd: the timeout is the remaining time to the absolute `deadline`,
-    /// recomputed each iteration. `None` gives a plain `TICK_MS` idle tick.
+    /// `next_deadline` is [`Self::event`] with an [`InputEvent::Tick`] at `deadline`, however busy
+    /// `touch` is: `timeout` is worked out again on each turn of the loop.
     pub fn next_deadline(&mut self, deadline: Option<Instant>) -> Result<InputEvent> {
         let touch_fd: RawFd = self.touch.raw_fd();
         loop {
-            // At or past `deadline`, through move-jitter that kept `poll` busy.
+            // `deadline` passes while move after move keeps `poll` busy.
             if let Some(d) = deadline
                 && Instant::now() >= d
             {
@@ -177,11 +170,10 @@ impl Input {
                     revents: 0,
                 },
             ];
-            // A slot holding -1 is skipped by `poll`.
+            // `nfds` counts every slot: `poll` skips one holding -1.
             let nfds: libc::nfds_t = fds.len() as libc::nfds_t;
 
-            // Remaining time to `deadline`, floored at 1ms against a sub-ms
-            // spin, else [`TICK_MS`]. `poll` wakes early on fd readiness.
+            // `timeout`: what is left to `deadline`, at least 1 ms, or [`TICK_MS`] with none.
             let timeout = match deadline {
                 Some(d) => (d
                     .saturating_duration_since(Instant::now())
@@ -194,24 +186,24 @@ impl Input {
             if rc < 0 {
                 let err = std::io::Error::last_os_error();
                 if err.kind() == std::io::ErrorKind::Interrupted {
-                    continue; // EINTR — re-arm the poll.
+                    continue;
                 }
                 return Err(err).context("poll(touch, buttons)");
             }
+            // `rc` of 0: `timeout` ran out.
             if rc == 0 {
-                return Ok(InputEvent::Tick); // deadline reached, or idle timeout.
+                return Ok(InputEvent::Tick);
             }
-            // `deadline` passed while `poll` blocked, with an event in the same
-            // wake: the arm wins and the event surfaces next call. A finger
-            // lifting on the threshold returns `Tick`, never `Up`.
+            // `deadline` passed while `poll` blocked: `Tick` goes out first, and an event of the
+            // same wake on the next call.
             if let Some(d) = deadline
                 && Instant::now() >= d
             {
                 return Ok(InputEvent::Tick);
             }
 
-            // Buttons first. `read_one` answers `None` on a release, autorepeat,
-            // SYN or unmapped key, which re-polls.
+            // `buttons` come first. `read_one` answers `None` on a release, a repeat, a SYN or a
+            // key that turns no page.
             if let Some(buttons) = self.buttons.as_mut()
                 && fds[1].revents & libc::POLLIN != 0
             {
@@ -222,26 +214,22 @@ impl Input {
             }
 
             if fds[0].revents & libc::POLLIN != 0 {
-                // `next_event` answers `None` short of a Down/Up boundary — a
-                // move-only or partial packet — and re-polls. Touch is opened
-                // `O_NONBLOCK` for this.
+                // `next_event` answers `None` short of a whole `Down` or `Up`, and never blocks.
                 if let Some(ev) = self.touch.next_event()? {
                     return Ok(InputEvent::Touch(ev));
                 }
                 continue;
             }
 
-            // A `watched` slot is readable; the caller drains it.
+            // `fds[2..]`: the watched descriptors, drained by the caller.
             if fds[2..].iter().any(|fd| fd.revents & libc::POLLIN != 0) {
                 return Ok(InputEvent::Tick);
             }
-
-            // Spurious wake with no POLLIN — poll again.
         }
     }
 }
 
-/// `readable`: whether `fd` holds something to read now, asked without waiting.
+/// `readable`: whether `fd` holds something to read, asked without waiting.
 fn readable(fd: RawFd) -> bool {
     let mut one = libc::pollfd {
         fd,
@@ -267,7 +255,7 @@ mod tests {
     const ABS_MT_TRACKING_ID: u16 = 0x39;
     const KEY_PAGEUP: u16 = 104;
 
-    /// `event`: one `input_event` as both readers take it, its timestamp zero.
+    /// `event`: one raw event as both readers take it, its timestamp zero.
     fn event(type_: u16, code: u16, value: i32) -> [u8; 16] {
         let mut raw = [0u8; 16];
         raw[8..10].copy_from_slice(&type_.to_ne_bytes());
@@ -276,7 +264,7 @@ mod tests {
         raw
     }
 
-    /// `tap`: a finger down at `x`, `y` and lifted, each closed by a `SYN_REPORT`.
+    /// `tap`: a finger down at `x`, `y` and lifted, each closed by an `EV_SYN`.
     fn tap(x: i32, y: i32) -> Vec<u8> {
         [
             event(EV_ABS, ABS_MT_TRACKING_ID, 7),
@@ -333,7 +321,7 @@ mod tests {
         );
     }
 
-    /// A button device read with nothing on it would never answer.
+    /// `discard` comes back at once from two devices with nothing queued.
     #[test]
     fn nothing_queued_is_nothing_to_wait_for() {
         let (mut input, _finger, _bezel) = devices();

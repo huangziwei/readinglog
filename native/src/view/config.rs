@@ -108,44 +108,32 @@ impl Summary {
         }
     }
 
-    /// Every backup under `dir` as [`crate::view::backups`] lists it, and the
-    /// figure its heading states.
-    pub fn listed(
-        dir: &std::path::Path,
-        record: &crate::record::Record,
-        lang: Lang,
-    ) -> crate::view::backups::Listed {
+    /// Every backup under `dir` as [`crate::view::backups`] lists it, each by
+    /// its own [`crate::backup::about`].
+    pub fn listed(dir: &std::path::Path, lang: Lang) -> Vec<crate::view::backups::Listed> {
         let s = lang.strings();
-        let held = crate::backup::list(dir);
-        let rows = held
-            .iter()
+        crate::backup::list(dir)
+            .into_iter()
             .map(|backup| {
                 let said = crate::backup::about(&backup.path).unwrap_or_default();
-                row(backup, &said, record, s)
+                let row = row(&backup, &said, s);
+                crate::view::backups::Listed { backup, row }
             })
-            .collect();
-        crate::view::backups::Listed {
-            rows,
-            said: s
-                .n_files
-                .replace("{n}", &held.len().to_string())
-                .replace("{size}", &bytes(held.iter().map(|b| b.bytes).sum())),
-        }
+            .collect()
     }
 }
 
 /// `backup` as [`crate::view::backups`] lists it, by what `said` states of it:
-/// when it was written, what it weighs, and what it holds against `record`.
+/// when it was written, what it weighs, and what it holds.
 pub fn row(
     backup: &crate::backup::Backup,
     said: &crate::backup::About,
-    record: &crate::record::Record,
     s: &crate::lang::Strings,
 ) -> crate::view::backups::Row {
     crate::view::backups::Row {
         when: when(backup, said, s),
         size: bytes(backup.bytes),
-        holds: holds(&backup.path, record, said, s),
+        holds: holds(said, s),
     }
 }
 
@@ -166,30 +154,20 @@ fn when(
     }
 }
 
-/// What a backup holds, and whether `record` holds all of it.
-fn holds(
-    at: &std::path::Path,
-    record: &crate::record::Record,
-    said: &crate::backup::About,
-    s: &crate::lang::Strings,
-) -> String {
+/// What a backup holds, by what `said` states of it.
+fn holds(said: &crate::backup::About, s: &crate::lang::Strings) -> String {
     if said.is_empty() {
         return s.backup_silent.to_string();
     }
     // A backup stating no first or last day states its count alone.
-    let mut out = match said.first.is_empty() || said.last.is_empty() {
+    match said.first.is_empty() || said.last.is_empty() {
         true => crate::lang::counted(s.n_sittings, said.sittings as i64),
         false => s
             .backup_holds
             .replace("{n}", &said.sittings.to_string())
             .replace("{from}", &said.first)
             .replace("{to}", &said.last),
-    };
-    if crate::backup::peek(at).is_ok_and(|inside| crate::backup::holds(record, &inside)) {
-        out.push_str(" · ");
-        out.push_str(s.backup_whole);
     }
-    out
 }
 
 /// `YYMMDD-HHMMSS` as the day it names, and as `HH:MM`; a `stamp` that will
@@ -914,12 +892,11 @@ mod tests {
             kind: crate::backup::Kind::Record,
             bytes: 2048,
         };
-        let record = crate::record::Record::default();
         let bare = crate::backup::About {
             written: "260910:200851".into(),
             ..crate::backup::About::default()
         };
-        assert_eq!(super::row(&backup, &bare, &record, s).holds, "0 sittings");
+        assert_eq!(super::row(&backup, &bare, s).holds, "0 sittings");
         let spanned = crate::backup::About {
             sittings: 572,
             first: "2026-08-01".into(),
@@ -927,7 +904,7 @@ mod tests {
             ..bare
         };
         assert_eq!(
-            super::row(&backup, &spanned, &record, s).holds,
+            super::row(&backup, &spanned, s).holds,
             "572 sittings · 2026-08-01 to 2026-09-10"
         );
     }
