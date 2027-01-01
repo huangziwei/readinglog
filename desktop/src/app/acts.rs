@@ -107,6 +107,10 @@ impl Root {
         self.held.blocks.stale();
         match act {
             Act::Go(to) => self.go(to, cx),
+            Act::Now => {
+                self.held.strip.take();
+                cx.notify();
+            }
             Act::PickBackup => {
                 let picked = self.picked(&["zip"], None, false);
                 cx.spawn(async move |this, cx| {

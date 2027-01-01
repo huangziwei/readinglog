@@ -1,18 +1,25 @@
 //! `rhythm`: Rhythm as the Kindle states it at each zoom: the picker, the span between its
 //! arrows, what it came to, its grid — a week's bars, a month's calendar, a year's strip — and
-//! what was read; and All Time, a strip a year over its board.
+//! what was read; and All Time, its years one strip, over its board.
+
+use std::ops::RangeInclusive;
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, Div, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui::{
+    AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Styled, div, px,
+};
 
 use readinglog_native::date;
 use readinglog_native::view::book as book_view;
 use readinglog_native::view::{Shelf, Span, Window, alltime, covered, rhythm};
 
 use super::chart::{self, Weeks};
-use super::plot::Plot;
-use super::style::{self, SEMIBOLD, c};
-use super::{Card, Ctx, Route, in_year, tile};
+use super::plot::{Plot, wide};
+use super::style::{self, Face, SEMIBOLD, c};
+use super::{Act, Card, Ctx, Route, in_year, tile};
+
+const NORMAL: FontWeight = FontWeight::NORMAL;
 
 /// `head`: the span picker: All Time, Year, Month and Week as the Kindle orders them, each a link
 /// onto that span around `day`, `on` lit.
@@ -33,18 +40,42 @@ pub(super) fn head(cx: &Ctx, on: Option<Span>, day: i64) -> Div {
     out
 }
 
+/// `NAME`: the size a span's name is set at where its row has the room.
+const NAME: f32 = 30.;
+
+/// `ARROW`: the width of an arrow, and of the air between two parts of a [`spannav`].
+const ARROW: (f32, f32) = (30., 14.);
+
 /// `spannav`: a span's name in the serif between what stands either side of it.
 pub(super) fn spannav() -> Div {
-    div().flex().items_center().gap(px(14.)).mb(px(6.))
+    div().flex().items_center().gap(px(ARROW.1)).mb(px(6.))
 }
 
 /// `named`: the name of the span or the day shown.
 pub(super) fn named(cx: &Ctx, name: impl Into<SharedString>) -> Div {
     style::serif(div(), &cx.tag)
-        .text_size(px(30.))
+        .text_size(px(NAME))
         .font_weight(SEMIBOLD)
-        .line_height(gpui::relative(1.45))
+        .line_height(px(NAME * style::LINE))
         .child(name.into())
+}
+
+/// `name_px`: the size `name` is set at between two arrows, the chip onto `cx.today` after them
+/// where `away`: [`NAME`], or the most of it the row holds.
+fn name_px(cx: &Ctx, name: &str, away: bool) -> f32 {
+    let chip = |said| ARROW.1 + 24. + cx.wide(said, Face::Sans, NORMAL, style::CHIP.0);
+    let beside = 2. * (ARROW.0 + ARROW.1) + if away { chip(cx.s.now) } else { 0. };
+    let room = cx.width + 40. - beside;
+    let mut size = NAME;
+    // `0..2`: a face sets wider for its size as the size falls, which the second pass takes up.
+    for _ in 0..2 {
+        let wide = cx.wide(name, Face::Serif, SEMIBOLD, size);
+        if wide <= room {
+            break;
+        }
+        size *= room / wide;
+    }
+    size
 }
 
 /// `arrow`: the arrow stepping onto `to`, `key` naming the key it answers, or a faint one where
@@ -105,7 +136,8 @@ pub(super) fn span(cx: &Ctx, span: Span, day: i64) -> AnyElement {
                 cx.width,
                 &Route::Day,
                 &cx.tag,
-            ),
+            )
+            .draw("grid", cx.ui),
             Span::Month => chart::month(
                 cx.stats,
                 *days.start(),
@@ -117,12 +149,20 @@ pub(super) fn span(cx: &Ctx, span: Span, day: i64) -> AnyElement {
                 cx.width,
                 &Route::Day,
                 &cx.tag,
-            ),
-            _ => year_strip(cx, day, cx.width, true),
+            )
+            .draw("grid", cx.ui),
+            _ => {
+                let (year, ..) = date::civil_from_days(day);
+                let weeks = Weeks::of(year..=year, cx.week, cx.width - chart::ROWS);
+                let rows = chart::rows(&weeks, cx.s, &cx.look, &cx.tag);
+                div()
+                    .flex()
+                    .child(rows.draw("rows", cx.ui))
+                    .child(strip(cx, &weeks, day).draw("grid", cx.ui))
+                    .into_any_element()
+            }
         };
-        style::card(&cx.look)
-            .child(grid.draw("grid", cx.ui))
-            .into_any_element()
+        style::card(&cx.look).child(grid).into_any_element()
     });
     let charted = matches!(span, Span::Year | Span::Month)
         .then(|| super::metadata::charts(cx, Some(days.clone()), Some(Window { span, day })));
@@ -143,12 +183,15 @@ fn nav(cx: &Ctx, span: Span, day: i64) -> Div {
     let prev = (*days.start() > cx.opened).then(|| Route::Span(span, span.step(day, -1)));
     let next = (*days.end() < cx.today).then(|| Route::Span(span, span.step(day, 1)));
     cx.drawn.borrow_mut().arrows = (prev.clone(), next.clone());
+    let (name, away) = (span.name(day, cx.week, cx.s), !days.contains(&cx.today));
+    let size = name_px(cx, &name, away);
     spannav()
         .child(arrow(cx, "prev", "‹", prev))
-        .child(named(cx, span.name(day, cx.week, cx.s)))
+        .child(named(cx, name).flex_none().text_size(px(size)))
         .child(arrow(cx, "next", "›", next))
-        .when(!days.contains(&cx.today), |this| {
-            this.child(cx.chip("now", Route::Span(span, cx.today), cx.s.now, false))
+        .when(away, |this| {
+            let chip = cx.chip("now", Route::Span(span, cx.today), cx.s.now, false);
+            this.child(div().flex_none().child(chip))
         })
 }
 
@@ -182,19 +225,16 @@ fn lede(cx: &Ctx, span: Span, day: i64) -> Div {
     out
 }
 
-/// `year_strip`: the year holding `day` as one strip, each day with reading a link onto its page
-/// and each month's name onto that month at the day the arrows step `day` to.
-fn year_strip(cx: &Ctx, day: i64, width: f32, months: bool) -> Plot {
+/// `strip`: `weeks` as one strip, each day with reading a link onto its page and each month's name
+/// onto that month at the day the arrows step `day` to.
+fn strip(cx: &Ctx, weeks: &Weeks, day: i64) -> Plot {
     let (year, month, _) = date::civil_from_days(day);
-    let weeks = Weeks::of(year, cx.week, 30.0, width);
     chart::strip(
         cx.stats,
-        &weeks,
-        cx.week,
+        weeks,
         cx.s,
         &cx.look,
         cx.today,
-        months,
         &Route::Day,
         &|first| {
             let (y, m, _) = date::civil_from_days(first);
@@ -207,7 +247,7 @@ fn year_strip(cx: &Ctx, day: i64, width: f32, months: bool) -> Plot {
 
 /// `what_was_read`: every book read over `days` as its [`tile::tile`] over them, most recently put
 /// down first, as the Kindle's grid under a span lists them. [`Ctx::unidentified`] closes it.
-fn what_was_read(cx: &Ctx, days: std::ops::RangeInclusive<i64>) -> Div {
+fn what_was_read(cx: &Ctx, days: RangeInclusive<i64>) -> Div {
     let s = cx.s;
     let mut read = cx.stats.book_totals_recent(days.clone());
     covered(cx.stats, cx.uncovered, &mut read);
@@ -234,49 +274,131 @@ fn what_was_read(cx: &Ctx, days: std::ops::RangeInclusive<i64>) -> Div {
         .children(cx.unidentified(days))
 }
 
-/// `all_time`: all Time: what the record covers, a strip a year, the Kindle's four trends, and its
-/// board, the finished books, the best day and the longest sitting each opening their own page.
-pub(super) fn all_time(cx: &Ctx, years: &[i64]) -> AnyElement {
+/// `YEARS`: the height the names of All Time's years take over its strip.
+const YEARS: f32 = 28.;
+
+/// `RING`: how far the ring round today stands outside its day.
+const RING: f32 = 2.;
+
+/// `years`: each year from the one holding the first of `days` to the one holding `today`, or the
+/// last of `days` where that is later.
+pub(super) fn years(days: &[(i64, i64)], today: i64) -> RangeInclusive<i64> {
+    let year = |day: i64| date::civil_from_days(day).0;
+    let held = |day: Option<&(i64, i64)>| day.map_or(today, |(day, _)| *day);
+    year(held(days.first()).min(today))..=year(held(days.last()).max(today))
+}
+
+/// `every_week`: the [`years`] of the whole record, in view as [`super::act::Strip`] has them
+/// scrolled.
+fn every_week(cx: &Ctx) -> Weeks {
+    let years = years(&cx.stats.days, cx.today);
+    let weeks = Weeks::of(years, cx.week, cx.width - chart::ROWS);
+    let from = cx.held.strip.borrow().from;
+    weeks.at(from.unwrap_or(weeks.opening(cx.today)))
+}
+
+/// `years_strip`: `weeks` under the names of their years, moved by a swipe across, the page
+/// standing where it is.
+fn years_strip(cx: &Ctx, weeks: &Weeks) -> AnyElement {
+    let rows = chart::rows(weeks, cx.s, &cx.look, &cx.tag).draw("rows", cx.ui);
+    let days = strip(cx, weeks, cx.today).draw("days", cx.ui);
+    let view = div()
+        .relative()
+        .flex_none()
+        .overflow_hidden()
+        .ml(px(-RING))
+        .pl(px(RING))
+        .pt(px(YEARS))
+        .child(days)
+        .children(year_names(cx, weeks));
+    let (held, page, ui) = (cx.held.strip.clone(), cx.held.blocks.window, cx.ui.clone());
+    let (pitch, opening, most) = (weeks.pitch, weeks.opening(cx.today), weeks.most());
+    style::card(&cx.look)
+        .flex()
+        .child(div().flex_none().pt(px(YEARS)).child(rows))
+        .child(view)
+        .on_scroll(move |event, window, app| {
+            let line = window.line_height();
+            let moved = (held.borrow_mut()).scroll(event, line, pitch, opening, most);
+            if !moved {
+                return;
+            }
+            app.stop_propagation();
+            ui.tell_tip(None, event.position, window, app);
+            if let Some(page) = page {
+                app.notify(page);
+            }
+        })
+        .into_any_element()
+}
+
+/// `year_names`: the name of each year in view over its first column, held inside the view, and
+/// what it came to, a link onto its page; a year with too few columns left in view for its name
+/// goes unnamed, one with too few for both states its name alone.
+fn year_names(cx: &Ctx, weeks: &Weeks) -> Vec<Div> {
+    let year = |day: i64| date::civil_from_days(day).0;
+    let opens = |year: i64| weeks.x(date::days_from_civil(year, 1, 1));
+    let (first, last) = (year(*weeks.days().start()), year(*weeks.days().end()));
+    let named = |year: i64| {
+        let day = in_year(cx.today, year);
+        let to = match year == last {
+            true => weeks.width() - chart::GAP,
+            false => opens(year + 1) - 12.,
+        };
+        let from = opens(year).max(0.).min(to);
+        let name = year.to_string();
+        let read = cx.stats.span_seconds(Span::Year.days(day, cx.week));
+        let said = date::duration_coarse(read, cx.s);
+        let run = wide(&name, 18.);
+        let fits = |run: f32| year == last || run <= to - from;
+        if !fits(run) {
+            return None;
+        }
+        let said = (read > 0 && fits(run + 6. + wide(&said, 12.))).then(|| {
+            div()
+                .mt(px(Face::Serif.baseline(18.) - Face::Sans.baseline(12.)))
+                .text_size(px(12.))
+                .text_color(c(cx.look.soft))
+                .child(said)
+        });
+        let link = cx
+            .link(
+                SharedString::from(format!("year-{year}")),
+                Route::Span(Span::Year, day),
+            )
+            .flex_none()
+            .flex()
+            .gap(px(6.))
+            .whitespace_nowrap()
+            .child(
+                style::serif(div(), &cx.tag)
+                    .text_size(px(18.))
+                    .font_weight(SEMIBOLD)
+                    .child(name),
+            )
+            .children(said);
+        // `mr_auto` stands the name at `from`; the last year's, longer than its room, ends at `to`.
+        let held = div()
+            .absolute()
+            .top_0()
+            .left(px(RING + from))
+            .w(px(to - from))
+            .flex()
+            .justify_end()
+            .child(link.mr_auto());
+        Some(held)
+    };
+    (first..=last).filter_map(named).collect()
+}
+
+/// `all_time`: all Time: what the record covers, its years as one strip, the Kindle's four trends,
+/// and its board, the finished books, the best day and the longest sitting each opening their own
+/// page. `s.now` stands by its name once the strip is scrolled off `cx.today`.
+pub(super) fn all_time(cx: &Ctx) -> AnyElement {
     let s = cx.s;
     let look = &cx.look;
-    let strips = cx.block(("strips", 0), || {
-        let mut strips = style::card(look).flex().flex_col().gap(px(14.));
-        for (n, year) in years.iter().enumerate() {
-            let day = in_year(cx.today, *year);
-            let read = cx.stats.span_seconds(Span::Year.days(day, cx.week));
-            let named = cx
-                .link(
-                    SharedString::from(format!("year-{year}")),
-                    Route::Span(Span::Year, day),
-                )
-                .w(px(96.))
-                .flex_none()
-                .flex()
-                .flex_col()
-                .child(
-                    style::serif(div(), &cx.tag)
-                        .text_size(px(18.))
-                        .font_weight(SEMIBOLD)
-                        .child(year.to_string()),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(c(look.soft))
-                        .child(date::duration_coarse(read, s)),
-                );
-            let strip = year_strip(cx, day, cx.width - 110.0, n == 0);
-            strips = strips.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(14.))
-                    .child(named)
-                    .child(strip.draw(SharedString::from(format!("strip-{year}")), cx.ui)),
-            );
-        }
-        strips.into_any_element()
-    });
+    let weeks = every_week(cx);
+    let strip = cx.block(("strip", 0), || years_strip(cx, &weeks));
     let board = cx.block(("board", 0), || {
         let opens: [Option<Route>; 12] = {
             let finished = cx.stats.finished_in(i64::MIN..=i64::MAX).next().is_some();
@@ -335,9 +457,16 @@ pub(super) fn all_time(cx: &Ctx, years: &[i64]) -> AnyElement {
     });
     div()
         .child(head(cx, Some(Span::AllTime), cx.today))
-        .child(spannav().child(named(cx, s.all_time)))
+        .child(
+            spannav()
+                .child(named(cx, s.all_time))
+                .when(!weeks.shows(cx.today), |this| {
+                    let chip = style::chip(look, false).id("now").child(s.now);
+                    this.child(cx.ui.on(chip, Act::Now))
+                }),
+        )
         .child(style::lede(look).child(alltime::since(cx.stats, cx.today, s)))
-        .child(strips)
+        .child(strip)
         .children(trends(cx))
         .children(super::metadata::charts(cx, None, None))
         .child(board.mt(px(30.)))
@@ -433,4 +562,21 @@ fn trend<'a>(
             )
             .into_any_element()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_year_joins_the_record_on_its_first_day() {
+        let day = date::days_from_civil;
+        let (opened, eve, new_year) = (day(2026, 2, 10), day(2026, 12, 31), day(2027, 1, 1));
+        let read = [(opened, 60), (eve, 60)];
+        assert_eq!(years(&read, eve), 2026..=2026);
+        assert_eq!(years(&read, new_year), 2026..=2027);
+        // `new_year`: a sitting dated past the clock's own day.
+        assert_eq!(years(&[(opened, 60), (new_year, 60)], eve), 2026..=2027);
+        assert_eq!(years(&[], new_year), 2027..=2027);
+    }
 }

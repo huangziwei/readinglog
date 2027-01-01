@@ -4,10 +4,11 @@
 
 use crate::date;
 use crate::font::Script;
-use crate::lang::{DateOrder, Strings};
+use crate::lang::{DateOrder, Strings, named};
 use crate::settings::WeekStart;
 use crate::stats::Stats;
 use crate::ui::paint::{self, INK, LIGHT, PALE, Rect, WHITE, WHITE_RGB};
+use crate::ui::text::TextRenderer;
 use crate::ui::{charts, chrome, cover, theme::Theme};
 
 use super::{Ctx, Hit, Shelf, Span, State, Window, alltime, daybooks, home};
@@ -217,7 +218,10 @@ pub fn tallied(
     let tally = stats.tally(days);
     [
         (date::duration_coarse(tally.read, s), s.total_read),
-        (tally.days_read.to_string(), s.days_read),
+        (
+            tally.days_read.to_string(),
+            named(tally.days_read, s.day_read, s.days_read),
+        ),
         (date::duration(tally.a_day, s), s.a_day),
         (tally.finished.to_string(), s.finished),
     ]
@@ -237,21 +241,57 @@ fn span_figures(cx: &mut Ctx, area: Rect, span: Span, day: i64) {
     }
 }
 
+/// `arrow_floor`: the least of the row the forward arrow answers to beside a chip.
+fn arrow_floor(area: Rect) -> i32 {
+    area.w / 12
+}
+
+/// `name_set`: the size a span's name is set at on the row `area`, and the columns it takes, a
+/// chip `chip` wide after it where one stands: centred at [`Theme::head_px`] wherever both clear
+/// the arrows, then short of centre, then smaller.
+fn name_set(
+    text: &mut TextRenderer,
+    theme: &Theme,
+    script: Script,
+    area: Rect,
+    title: &str,
+    chip: Option<i32>,
+) -> (f32, std::ops::Range<i32>) {
+    text.set_px(theme.head_px);
+    let arrow = text.measure_width("›") as i32;
+    let from = area.x + arrow + theme.gap;
+    // `to`: the last column the name may end on.
+    let to = match chip {
+        Some(chip) => area.right() - arrow_floor(area) - theme.gap - chip - chip_air(theme),
+        None => area.right() - arrow - theme.gap,
+    };
+    let px = fitting_px(text, script, &[title], to - from, theme.head_px);
+    text.set_px(px);
+    let wide = text.measure_width_in(script, title) as i32;
+    let at = (area.x + (area.w - wide) / 2).min(to - wide);
+    (px, at..at + wide)
+}
+
+/// `chip_air`: what stands between a span's name and the chip after it.
+fn chip_air(theme: &Theme) -> i32 {
+    theme.gap * 3
+}
+
 /// `title` between two arrows, each its own hit box. `back` draws the chip
 /// returning to the span that holds today, clear of both arrow boxes.
 fn span_nav(cx: &mut Ctx, area: Rect, title: &str, back: bool) {
     let theme: &Theme = cx.theme;
     let script = cx.ui_script();
+    let chip = back.then(|| chip_width(cx, cx.s().now));
+    let (px, name) = name_set(cx.text, theme, script, area, title, chip);
+    cx.text.set_px(px);
+    let baseline = area.center_y() + cx.text.cap_height() as i32 / 2;
+    cx.text
+        .draw_in(script, cx.fb, name.start, baseline, title, false);
+    let chip = back.then(|| now_chip(cx, area, name.end + chip_air(theme)));
+
     cx.text.set_px(theme.head_px);
     let baseline = area.center_y() + cx.text.cap_height() as i32 / 2;
-    let title_w = cx.text.measure_width_in(script, title) as i32;
-
-    // `at`: the name is centred on `area`; the chip beside it takes no part in `at`.
-    let at = area.x + (area.w - title_w) / 2;
-    cx.text.draw_in(script, cx.fb, at, baseline, title, false);
-    let chip = back.then(|| now_chip(cx, area, at + title_w + theme.gap * 3));
-
-    cx.text.set_px(theme.head_px);
     let next = cx.text.measure_width("›") as i32;
     cx.text.draw(cx.fb, area.x, baseline, "‹", false);
     cx.text
@@ -829,13 +869,15 @@ fn row_left(grid: Rect, cell: Rect, air: i32, columns: i32, shown: usize) -> i32
     grid.x + (grid.w - taken).max(0) / 2
 }
 
+/// `SMALLEST`: how far under the size it is given [`fitting_px`] sets.
+const SMALLEST: f32 = 0.6;
+
 /// `figure_floor`: the narrowest a cell is cut: `percent_reached` at 100, set at the size
 /// [`fitting_px`] stops at; a cover narrower than this leaves its cell wide and stands centred in
 /// it.
 fn figure_floor(cx: &mut Ctx) -> i32 {
     let said = crate::lang::counted(cx.s().percent_reached, 100);
-    let floor = cx.theme.small_px * 0.6;
-    cx.text.set_px(floor);
+    cx.text.set_px(cx.theme.small_px * SMALLEST);
     let w = cx.text.measure_width(&said) as i32;
     cx.text.set_px(cx.theme.small_px);
     w
@@ -871,10 +913,11 @@ fn cover(cx: &mut Ctx, box_: Rect, book: usize, secs: i64, percent: Option<i64>)
     });
     // `px`: both lines are set to the cover's own width: a title read for a hundred hours states a
     // wider figure than the cover beside it.
-    let px = fitting_px(cx, &[&read, &percent], box_.w);
+    let said: [&str; 2] = [&read, &percent];
+    let px = fitting_px(cx.text, Script::Unknown, &said, box_.w, theme.small_px);
     cx.text.set_px(px);
     let mut baseline = under.y + theme.gap + cx.text.cap_height() as i32;
-    for said in [&read, &percent] {
+    for said in said {
         if said.is_empty() {
             continue;
         }
@@ -885,17 +928,16 @@ fn cover(cx: &mut Ctx, box_: Rect, book: usize, secs: i64, percent: Option<i64>)
     }
 }
 
-/// `fitting_px`: the largest size at or under [`Theme::small_px`] that sets every one of `said`
-/// inside `room`.
-fn fitting_px(cx: &mut Ctx, said: &[&str], room: i32) -> f32 {
-    let theme: &Theme = cx.theme;
-    let floor = theme.small_px * 0.6;
-    let mut px = theme.small_px;
+/// `fitting_px`: the largest size at or under `most` that sets every one of `said` inside `room`,
+/// floored at [`SMALLEST`] of it.
+fn fitting_px(text: &mut TextRenderer, script: Script, said: &[&str], room: i32, most: f32) -> f32 {
+    let floor = most * SMALLEST;
+    let mut px = most;
     while px > floor {
-        cx.text.set_px(px);
+        text.set_px(px);
         let widest = said
             .iter()
-            .map(|s| cx.text.measure_width(s) as i32)
+            .map(|s| text.measure_width_in(script, s) as i32)
             .max()
             .unwrap_or(0);
         if widest <= room {
@@ -984,6 +1026,9 @@ fn book_bar(cx: &mut Ctx, bar: Rect, index: usize) {
 mod tests {
     use super::*;
 
+    use crate::lang::Lang;
+    use crate::settings::{SittingFloor, StatsFrom, TextSize};
+    use crate::stats::tests::on_days;
     use crate::ui::theme::tests::PANELS;
 
     /// `HEAD`: a stand-in for `section_height`, in design pixels.
@@ -1018,6 +1063,71 @@ mod tests {
     fn wanted(span: Span, area: Rect, theme: &Theme) -> i32 {
         let day = date::days_from_civil(2026, 9, 3);
         grid_height(span, area, theme, day, WeekStart::Monday)
+    }
+
+    #[test]
+    fn a_figure_of_one_is_named_in_the_singular() {
+        let (new_year, week) = (date::days_from_civil(2027, 1, 1), WeekStart::Monday);
+        let said = |days: &[i64]| {
+            let record = on_days(days, 600);
+            let from = StatsFrom::Kindle;
+            let stats = Stats::build(&record, new_year, true, from, SittingFloor::All);
+            let en = Lang::English.strings();
+            let year = tallied(&stats, Span::Year.days(new_year, week), en);
+            let board = alltime::board(&stats, new_year, week, en);
+            [&year[1], &board[1], &board[3], &board[8]].map(|(n, name)| format!("{n} {name}"))
+        };
+        assert_eq!(
+            said(&[new_year]),
+            ["1 day read", "1 day read", "1 book", "1 week running"]
+        );
+        // `new_year - 7` stands in 2026, outside the year `tallied` is asked for.
+        assert_eq!(
+            said(&[new_year - 7, new_year]),
+            ["1 day read", "2 days read", "1 book", "2 weeks running"]
+        );
+    }
+
+    #[test]
+    fn a_week_and_the_chip_after_it_stand_clear_of_both_arrows() {
+        let Ok(mut text) = TextRenderer::load(24.0) else {
+            return;
+        };
+        // `days`: an ordinary week, and one running into a new year.
+        let days = [(2026, 12, 16), (2027, 1, 1)].map(|(y, m, d)| date::days_from_civil(y, m, d));
+        for ((w, h), size) in PANELS
+            .iter()
+            .flat_map(|at| TextSize::ALL.map(|size| (*at, size)))
+        {
+            let theme = Theme::sized(w, h, size);
+            let area = chrome::content(&theme, theme.screen);
+            text.set_px(theme.head_px);
+            let arrow = text.measure_width("›") as i32;
+            for (lang, day) in Lang::ALL.iter().flat_map(|l| days.map(|day| (*l, day))) {
+                let (s, script) = (lang.strings(), Script::of_language(lang.language_tag()));
+                let title = Span::Week.name(day, WeekStart::Monday, s);
+                text.set_px(theme.small_px);
+                let chip = text.measure_width_in(script, s.now) as i32 + theme.gap * 2;
+                text.set_px(theme.head_px);
+                let wide = text.measure_width_in(script, &title) as i32;
+                let centred = area.x + (area.w - wide) / 2;
+                for (chip, next) in [(None, arrow), (Some(chip), arrow_floor(area))] {
+                    let beside = chip.map_or(0, |chip| chip_air(&theme) + chip);
+                    let clear = |name: &std::ops::Range<i32>| {
+                        name.start >= area.x + arrow + theme.gap
+                            && name.end + beside + theme.gap <= area.right() - next
+                    };
+                    let (px, name) = name_set(&mut text, &theme, script, area, &title, chip);
+                    let at = format!("{w}x{h} {size:?} {title:?} {chip:?}: {name:?} at {px}");
+                    assert!(clear(&name), "{at}");
+                    // `whole`: the name centred at its full size, left there wherever it is clear.
+                    let whole = centred..centred + wide;
+                    if clear(&whole) {
+                        assert_eq!((px, name), (theme.head_px, whole), "{at}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

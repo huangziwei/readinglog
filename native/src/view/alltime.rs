@@ -3,7 +3,7 @@
 //! where the record holds a `d` or `l` row; [`BACK`] and [`FORWARD`] step between them.
 
 use crate::date;
-use crate::lang::{Lang, Strings};
+use crate::lang::{Lang, Strings, named};
 use crate::settings::{SittingFloor, StatsFrom, WeekStart};
 use crate::stats::{Fold, SITTING_BANDS, SITTING_STEP_SECS, Stats};
 use crate::ui::paint::{self, LIGHT, PALE, Rect};
@@ -326,18 +326,25 @@ pub fn board(
         .busiest_day(i64::MIN..=i64::MAX)
         .map_or(0, |(_, secs)| secs);
     let sat = stats.longest_sitting().map_or(0, |(_, secs)| secs);
+    let (books, weeks) = (stats.book_count(), stats.weeks_running(today, week));
     [
         (date::duration_coarse(all.read, s), s.total_read),
-        (all.days_read.to_string(), s.days_read),
+        (
+            all.days_read.to_string(),
+            named(all.days_read, s.day_read, s.days_read),
+        ),
         (date::duration(all.a_day, s), s.a_day),
-        (stats.book_count().to_string(), s.book_count),
+        (
+            books.to_string(),
+            named(books as i64, s.one_book, s.book_count),
+        ),
         (all.finished.to_string(), s.finished),
         (a_book(stats.a_book(), s), s.a_book),
         (stats.current_streak.to_string(), s.current_streak),
         (stats.longest_streak.to_string(), s.longest_streak),
         (
-            stats.weeks_running(today, week).to_string(),
-            s.weeks_running,
+            weeks.to_string(),
+            named(weeks, s.week_running, s.weeks_running),
         ),
         (date::duration(best, s), s.best_day),
         (date::duration(sat, s), s.longest_sitting),

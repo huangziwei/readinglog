@@ -449,13 +449,15 @@ impl Span {
         match self {
             Span::AllTime => s.all_time.to_string(),
             Span::Week => {
-                let days = self.days(day, week);
+                let (first, last) = self.days(day, week).into_inner();
                 let (of, no) = date::week_of_year(day, week);
-                let (from, to) = (
-                    date::short_day(*days.start(), s),
-                    date::short_day(*days.end(), s),
-                );
                 let numbered = format!("{}{no}{}", s.week_no, s.week_no_after);
+                // `year_day`: a week running into another year names the year of each end.
+                if date::civil_from_days(first).0 != date::civil_from_days(last).0 {
+                    let (from, to) = (date::year_day(first, s), date::year_day(last, s));
+                    return format!("{from} – {to} · {numbered}");
+                }
+                let (from, to) = (date::short_day(first, s), date::short_day(last, s));
                 // `from` – `to` and `of`, the week's year, then `numbered`.
                 match s.dates {
                     DateOrder::MonthDay => format!("{from} – {to}, {of} · {numbered}"),
@@ -1217,6 +1219,20 @@ mod tests {
         assert_eq!(week, "31. Aug – 6. Sep 2026 · KW 36");
         assert_eq!(rhythm::day_name(third(), de), "Do 3.");
         assert_eq!(rhythm::day_name(third(), en), "Thu 3");
+    }
+
+    #[test]
+    fn a_week_running_into_a_new_year_names_the_year_of_each_end() {
+        let new_year = date::days_from_civil(2027, 1, 1);
+        let named = |lang: Lang| Span::Week.name(new_year, WeekStart::Sunday, lang.strings());
+        assert_eq!(named(Lang::English), "Dec 27, 2026 – Jan 2, 2027 · W52");
+        assert_eq!(named(Lang::German), "27. Dez 2026 – 2. Jan 2027 · KW 52");
+        assert_eq!(
+            named(Lang::Japanese),
+            "2026年12月27日 – 2027年1月2日 · 第52週"
+        );
+        let after = Span::Week.name(new_year + 2, WeekStart::Sunday, Lang::English.strings());
+        assert_eq!(after, "Jan 3 – Jan 9, 2027 · W1");
     }
 
     #[test]

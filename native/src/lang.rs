@@ -19,6 +19,14 @@ pub fn counted(template: &str, count: i64) -> String {
     out.replace("{d}", &count.to_string())
 }
 
+/// `named`: what a figure of `count` is called: `one` for a count of one, `many` for any other.
+pub fn named(count: i64, one: &'static str, many: &'static str) -> &'static str {
+    match count {
+        1 => one,
+        _ => many,
+    }
+}
+
 /// `template` with `{v}` set to `version`.
 pub fn at_version(template: &str, version: &str) -> String {
     template.replace("{v}", version)
@@ -188,12 +196,18 @@ pub struct Strings {
     pub since_days: &'static str,
     pub total_read: &'static str,
     pub days_read: &'static str,
+    /// `day_read`: `days_read` for a figure of one, as [`named`] picks it.
+    pub day_read: &'static str,
     pub a_day: &'static str,
     pub book_count: &'static str,
+    /// `one_book`: `book_count` for a figure of one.
+    pub one_book: &'static str,
     pub finished: &'static str,
     pub a_book: &'static str,
     pub longest_streak: &'static str,
     pub weeks_running: &'static str,
+    /// `week_running`: `weeks_running` for a figure of one.
+    pub week_running: &'static str,
     pub best_day: &'static str,
     pub longest_sitting: &'static str,
     pub a_sitting: &'static str,
@@ -511,12 +525,15 @@ const ENGLISH: Strings = Strings {
     since_days: "SINCE {m} · {d} DAY[S]",
     total_read: "read",
     days_read: "days read",
+    day_read: "day read",
     a_day: "a day",
     book_count: "books",
+    one_book: "book",
     finished: "finished",
     a_book: "a book",
     longest_streak: "longest streak",
     weeks_running: "weeks running",
+    week_running: "week running",
     best_day: "best day",
     longest_sitting: "longest sitting",
     a_sitting: "a sitting",
@@ -787,12 +804,15 @@ const GERMAN: Strings = Strings {
     since_days: "SEIT {m} · {d} TAG[E]",
     total_read: "gelesen",
     days_read: "Tage gelesen",
+    day_read: "Tag gelesen",
     a_day: "pro Tag",
     book_count: "Bücher",
+    one_book: "Buch",
     finished: "fertig",
     a_book: "pro Buch",
     longest_streak: "längste Serie",
     weeks_running: "Wochen in Folge",
+    week_running: "Woche in Folge",
     best_day: "bester Tag",
     longest_sitting: "längste Sitzung",
     a_sitting: "pro Sitzung",
@@ -1067,12 +1087,15 @@ const JAPANESE: Strings = Strings {
     since_days: "{m}から · {d}日",
     total_read: "読書時間",
     days_read: "読書日数",
+    day_read: "読書日数",
     a_day: "一日あたり",
     book_count: "冊数",
+    one_book: "冊数",
     finished: "読了",
     a_book: "一冊あたり",
     longest_streak: "最長継続",
     weeks_running: "連続週数",
+    week_running: "連続週数",
     best_day: "最高の一日",
     longest_sitting: "最長の一回",
     a_sitting: "一回あたり",
@@ -1321,12 +1344,15 @@ const SIMPLIFIED: Strings = Strings {
     since_days: "自{m} · {d}天",
     total_read: "阅读时长",
     days_read: "阅读天数",
+    day_read: "阅读天数",
     a_day: "每天",
     book_count: "书籍",
+    one_book: "书籍",
     finished: "已读完",
     a_book: "每本",
     longest_streak: "最长连续",
     weeks_running: "连续周数",
+    week_running: "连续周数",
     best_day: "最佳单日",
     longest_sitting: "最长单次",
     a_sitting: "每次",
@@ -1582,12 +1608,15 @@ const TRADITIONAL: Strings = Strings {
     since_days: "自{m} · {d}天",
     total_read: "閱讀時長",
     days_read: "閱讀天數",
+    day_read: "閱讀天數",
     a_day: "每天",
     book_count: "書籍",
+    one_book: "書籍",
     finished: "已讀完",
     a_book: "每本",
     longest_streak: "最長連續",
     weeks_running: "連續週數",
+    week_running: "連續週數",
     best_day: "最佳單日",
     longest_sitting: "最長單次",
     a_sitting: "每次",
@@ -1844,6 +1873,15 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_figure_of_one_takes_the_word_for_one() {
+        let de = Lang::German.strings();
+        assert_eq!(named(1, de.one_book, de.book_count), "Buch");
+        for count in [0, 2, 30] {
+            assert_eq!(named(count, de.one_book, de.book_count), "Bücher");
+        }
+    }
+
     /// `KINDLE_LOCALES`: every value that can reach [`LOCALE_FILE`].
     const KINDLE_LOCALES: &[(&str, Option<Lang>)] = &[
         ("de_DE.utf8", Some(Lang::German)),
@@ -1934,7 +1972,7 @@ mod tests {
         // `lang`: a field filled in with nothing.
         for lang in Lang::ALL {
             let s = lang.strings();
-            let named: [(&str, &str); 15] = [
+            let named: [(&str, &str); 18] = [
                 ("words", s.words),
                 ("characters", s.characters),
                 ("figures_row", s.stats_from_row),
@@ -1950,6 +1988,9 @@ mod tests {
                 ("hours", s.hours),
                 ("minutes", s.minutes),
                 ("read", s.read),
+                ("day_read", s.day_read),
+                ("one_book", s.one_book),
+                ("week_running", s.week_running),
             ];
             for (field, value) in named {
                 assert!(!value.is_empty(), "{lang:?} leaves {field} empty");

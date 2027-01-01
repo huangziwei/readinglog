@@ -2,6 +2,8 @@
 //! `charts::level` gives a day's step, and `book_graphs::cut_to` cuts the columns a book's two
 //! bands stand on.
 
+use std::ops::RangeInclusive;
+
 use gpui::FontWeight;
 
 use readinglog_native::date;
@@ -18,100 +20,166 @@ use super::{Act, Route};
 
 const NORMAL: FontWeight = FontWeight::NORMAL;
 
-/// `Weeks`: the year laid out a week to a column, `week` deciding the first row: the column of each
-/// day and how wide one column is.
+/// `GAP`: the air between two days of a strip.
+pub const GAP: f32 = 3.0;
+
+/// `MONTHS`: the height a strip's months take over its days.
+pub const MONTHS: f32 = 18.0;
+
+/// `ROWS`: the width the names of a strip's rows take beside it.
+pub const ROWS: f32 = 30.0;
+
+/// `Weeks`: whole years end to end, a week to a column, `week` deciding the first row: the column
+/// of each day, how wide one column is, and the columns in view.
 #[derive(Clone, Copy)]
 pub struct Weeks {
     pub first: i64,
     pub last: i64,
+    pub week: WeekStart,
     /// `origin`: the day the first column's first row stands for.
     pub origin: i64,
     pub columns: i64,
-    pub left: f32,
+    /// `view`: how many columns are in view, as many as the last year takes.
+    pub view: i64,
+    /// `from`: the column the view opens at, cut by its left edge where `from` is no whole number.
+    pub from: f32,
     pub pitch: f32,
 }
 
 impl Weeks {
-    pub fn of(year: i64, week: WeekStart, left: f32, width: f32) -> Self {
-        let first = date::days_from_civil(year, 1, 1);
-        let last = date::days_from_civil(year, 12, 31);
-        let origin = first - week.column_of(date::weekday(first)) as i64;
-        let columns = (last - origin) / 7 + 1;
+    /// `of`: every day of `years`, the last of them filling `width`, in view from the first column.
+    pub fn of(years: RangeInclusive<i64>, week: WeekStart, width: f32) -> Self {
+        let new_year = |year: i64| date::days_from_civil(year, 1, 1);
+        let opens = |day: i64| day - week.column_of(date::weekday(day)) as i64;
+        let (first, last) = (new_year(*years.start()), new_year(years.end() + 1) - 1);
+        let origin = opens(first);
+        let view = (last - opens(new_year(*years.end()))) / 7 + 1;
         Self {
             first,
             last,
+            week,
             origin,
-            columns,
-            left,
-            pitch: (width - left) / columns as f32,
+            columns: (last - origin) / 7 + 1,
+            view,
+            from: 0.0,
+            pitch: width / view as f32,
+        }
+    }
+
+    /// `opening`: where the view opens: `today` in its last column, or the first column where the
+    /// strip holds too few before it.
+    pub fn opening(&self, today: i64) -> f32 {
+        (self.column(today) + 1 - self.view).clamp(0, self.columns - self.view) as f32
+    }
+
+    /// `most`: the furthest column the view opens at, the strip's last column its last.
+    pub fn most(&self) -> f32 {
+        (self.columns - self.view) as f32
+    }
+
+    /// `at`: the strip in view from the column `from`, held inside it.
+    pub fn at(self, from: f32) -> Self {
+        Self {
+            from: from.clamp(0.0, self.most()),
+            ..self
         }
     }
 
     pub fn column(&self, day: i64) -> i64 {
         (day - self.origin) / 7
     }
+
+    /// `x`: the left edge of the column of `day`, off the view's.
+    pub fn x(&self, day: i64) -> f32 {
+        (self.column(day) as f32 - self.from) * self.pitch
+    }
+
+    /// `width`: the view's.
+    pub fn width(&self) -> f32 {
+        self.view as f32 * self.pitch
+    }
+
+    /// `height`: a strip's, its months over its seven rows.
+    pub fn height(&self) -> f32 {
+        MONTHS + 7.0 * self.pitch
+    }
+
+    /// `days`: the days whose columns are in view, a column cut by an edge among them.
+    pub fn days(&self) -> RangeInclusive<i64> {
+        let opens = self.origin + 7 * self.from.floor() as i64;
+        let closes = self.origin + 7 * (self.from + self.view as f32).ceil() as i64 - 1;
+        self.first.max(opens)..=self.last.min(closes)
+    }
+
+    /// `shows`: whether the middle of the column of `day` is in view.
+    pub fn shows(&self, day: i64) -> bool {
+        let middle = self.x(day) + self.pitch / 2.0;
+        (0.0..=self.width()).contains(&middle)
+    }
 }
 
-/// `strip`: one year as one strip, a column a week; `opened` and `today` bound the days filled, one
-/// before `opened` an outline; `day_link` opens each day with reading, `month_link` each month's
-/// name; its texts in the sans stack of `tag`.
-#[allow(clippy::too_many_arguments)]
-pub fn strip(
-    stats: &Stats,
-    weeks: &Weeks,
-    week: WeekStart,
-    s: &Strings,
-    look: &Look,
-    today: i64,
-    months: bool,
-    day_link: &dyn Fn(i64) -> Route,
-    month_link: &dyn Fn(i64) -> Route,
-    tag: &str,
-) -> Plot {
-    let gap = 3.0;
-    let cell = weeks.pitch - gap;
-    let top = if months { 18.0 } else { 0.0 };
-    let height = top + 7.0 * weeks.pitch;
-    let width = weeks.left + weeks.columns as f32 * weeks.pitch;
-    let opened = stats.opened(today);
-    let peak = (weeks.first..=weeks.last)
-        .map(|d| stats.day_seconds(d))
-        .max()
-        .unwrap_or(0);
-    let mut plot = Plot::new(width, height, tag);
-    if months {
-        for month in 1..=12 {
-            let day = date::days_from_civil(date::civil_from_days(weeks.first).0, month, 1);
-            let x = weeks.left + weeks.column(day) as f32 * weeks.pitch;
-            plot.link(Some(Act::Go(month_link(day))));
-            plot.text(
-                x,
-                11.0,
-                11.0,
-                Anchor::Start,
-                c(look.soft),
-                NORMAL,
-                s.months_short[(month - 1) as usize],
-            );
-        }
-        plot.link(None);
-    }
+/// `rows`: the names of the first, third and fifth rows of a [`strip`], standing at its left.
+pub fn rows(weeks: &Weeks, s: &Strings, look: &Look, tag: &str) -> Plot {
+    let cell = weeks.pitch - GAP;
+    let mut plot = Plot::new(ROWS, weeks.height(), tag);
     for row in [0usize, 2, 4] {
-        let weekday = week.day_in(row);
         plot.text(
-            weeks.left - 6.0,
-            top + row as f32 * weeks.pitch + cell / 2.0 + 3.5,
+            ROWS - 6.0,
+            MONTHS + row as f32 * weeks.pitch + cell / 2.0 + 3.5,
             10.0,
             Anchor::End,
             c(look.faint),
             NORMAL,
-            s.weekdays_short[weekday],
+            s.weekdays_short[weeks.week.day_in(row)],
         );
     }
-    for day in weeks.first..=weeks.last.min(today) {
-        let x = weeks.left + weeks.column(day) as f32 * weeks.pitch;
-        let y = top + week.column_of(date::weekday(day)) as f32 * weeks.pitch;
-        if day < opened {
+    plot
+}
+
+/// `strip`: the days of `weeks` in view, each in its step against the busiest of `weeks` and opening
+/// `day_link`, an outline before the record opened and after `today`; over them the months, each
+/// opening `month_link`, one with no room in view for its whole name unnamed.
+#[allow(clippy::too_many_arguments)]
+pub fn strip(
+    stats: &Stats,
+    weeks: &Weeks,
+    s: &Strings,
+    look: &Look,
+    today: i64,
+    day_link: &dyn Fn(i64) -> Route,
+    month_link: &dyn Fn(i64) -> Route,
+    tag: &str,
+) -> Plot {
+    let cell = weeks.pitch - GAP;
+    let days = weeks.days();
+    let opened = stats.opened(today);
+    let peak = stats
+        .busiest_day(weeks.first..=weeks.last)
+        .map_or(0, |(_, secs)| secs);
+    let mut plot = Plot::new(weeks.width(), weeks.height(), tag);
+    let (year, month, _) = date::civil_from_days(*days.start());
+    let mut first = date::days_from_civil(year, month, 1);
+    // `free`: where the name before has ended, the air after it counted in.
+    let mut free = 0.0;
+    while first <= *days.end() {
+        let name = s.months_short[(date::civil_from_days(first).1 - 1) as usize];
+        let next = date::shift_months(first, 1);
+        let run = wide(name, 11.0) + GAP;
+        // `at`: over the month's first column, held inside the view.
+        let at = weeks.x(first).min(weeks.width() - run).max(free);
+        if at + run <= weeks.x(next).min(weeks.width()) {
+            plot.link(Some(Act::Go(month_link(first))));
+            plot.text(at, 11.0, 11.0, Anchor::Start, c(look.soft), NORMAL, name);
+            free = at + run;
+        }
+        first = next;
+    }
+    plot.link(None);
+    for day in days {
+        let x = weeks.x(day);
+        let y = MONTHS + weeks.week.column_of(date::weekday(day)) as f32 * weeks.pitch;
+        let secs = stats.day_seconds(day);
+        if day < opened || (day > today && secs == 0) {
             plot.framed(
                 x + 0.5,
                 y + 0.5,
@@ -124,7 +192,6 @@ pub fn strip(
             );
             continue;
         }
-        let secs = stats.day_seconds(day);
         let fill = c(look.level(charts::level(secs, peak)));
         let tip = match secs {
             0 => date::long_day(day, s),
@@ -1496,4 +1563,115 @@ pub fn month(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use readinglog_native::lang::Lang;
+    use readinglog_native::settings::{ColorScheme, SittingFloor, StatsFrom};
+    use readinglog_native::ui::paint::Palette;
+
+    use super::*;
+    use crate::tests::{record_of, sitting};
+
+    const STARTS: [WeekStart; 2] = [WeekStart::Monday, WeekStart::Sunday];
+
+    fn day(year: i64, month: i64, day: i64) -> i64 {
+        date::days_from_civil(year, month, day)
+    }
+
+    /// `drawn`: the [`strip`] of `weeks` on `today`, for a record opened in September 2026.
+    fn drawn(weeks: &Weeks, today: i64, s: &Strings) -> Plot {
+        let record = record_of(Vec::new(), vec![sitting("2026-09-10T09:00:00", 100, 2880)]);
+        let stats = Stats::build(&record, today, true, StatsFrom::Kindle, SittingFloor::All);
+        let look = Look::light(&Palette::of(ColorScheme::default()));
+        let to = |_| Route::Today;
+        strip(&stats, weeks, s, &look, today, &to, &to, "en")
+    }
+
+    #[test]
+    fn a_year_draws_every_one_of_its_days_from_its_first() {
+        let boxes = |years, today| {
+            let weeks = Weeks::of(years, WeekStart::Sunday, 900.);
+            let weeks = weeks.at(weeks.opening(today));
+            drawn(&weeks, today, Lang::English.strings()).boxes()
+        };
+        for (year, days) in [(2026, 365), (2027, 365), (2028, 366)] {
+            assert_eq!(boxes(year..=year, day(year, 1, 1)).len(), days, "{year}");
+        }
+        // `both`: 53 columns, the first opening on 2026-01-01, a Thursday.
+        let both = boxes(2026..=2027, day(2027, 1, 1));
+        assert_eq!(both.len(), 53 * 7 - 4);
+        assert!(both.iter().all(|[x, _, w, _]| *x >= 0. && x + w <= 900.));
+    }
+
+    #[test]
+    fn a_month_is_named_whole_wherever_the_strip_stands() {
+        for lang in Lang::ALL {
+            // `502.`: the strip's width in the narrowest window.
+            let weeks = Weeks::of(2026..=2028, WeekStart::Sunday, 502.);
+            for third in 0..=(weeks.most() * 3.) as i64 {
+                let weeks = weeks.at(third as f32 / 3.);
+                let names = drawn(&weeks, day(2027, 6, 1), lang.strings()).texts();
+                let ends = |[x, _, w, _]: [f32; 4]| x + w;
+                assert!(names[0][0] >= 0. && ends(names[names.len() - 1]) <= 502.);
+                assert!(names.windows(2).all(|two| ends(two[0]) < two[1][0]));
+                // `11`: the months a year of columns holds whole, wherever it opens.
+                assert!(names.len() >= 11, "{lang:?} at {}", weeks.from);
+            }
+        }
+    }
+
+    #[test]
+    fn a_year_alone_stands_in_view_whole() {
+        for (year, week) in (2020..=2060).flat_map(|year| STARTS.map(|week| (year, week))) {
+            let weeks = Weeks::of(year..=year, week, 900.);
+            assert_eq!(weeks.days(), day(year, 1, 1)..=day(year, 12, 31));
+            assert!(weeks.days().all(|day| weeks.shows(day)), "{year} {week:?}");
+            assert_eq!((weeks.columns, weeks.most()), (weeks.view, 0.));
+            assert_eq!(weeks.at(9.).from, 0., "{year} {week:?}");
+        }
+    }
+
+    #[test]
+    fn each_day_follows_the_one_before_it_across_every_new_year() {
+        for week in STARTS {
+            let weeks = Weeks::of(2026..=2076, week, 900.);
+            let at = |day: i64| (weeks.column(day), week.column_of(date::weekday(day)));
+            for day in weeks.first..weeks.last {
+                let (column, row) = at(day);
+                let next = match row {
+                    6 => (column + 1, 0),
+                    _ => (column, row + 1),
+                };
+                assert_eq!(at(day + 1), next, "{week:?}: {}", date::stamp(day, 0));
+            }
+            assert_eq!(at(weeks.first).0, 0);
+            assert_eq!(at(weeks.last).0, weeks.columns - 1);
+        }
+    }
+
+    #[test]
+    fn a_strip_of_fifty_years_stands_no_taller_than_one() {
+        let high = |first: i64| Weeks::of(first..=2076, WeekStart::Sunday, 900.).height();
+        assert_eq!(high(2026), high(2076));
+    }
+
+    #[test]
+    fn a_strip_opens_on_today_and_scrolls_to_both_its_ends() {
+        let today = day(2076, 7, 15);
+        for week in STARTS {
+            let weeks = Weeks::of(2026..=2076, week, 900.);
+            let opened = weeks.at(weeks.opening(today));
+            assert!(opened.shows(today) && !opened.shows(today + 7), "{week:?}");
+            let (first, last) = (weeks.at(-40.), weeks.at(weeks.most() + 40.));
+            assert!(first.shows(weeks.first) && !first.shows(today));
+            assert!(last.shows(weeks.last) && last.shows(today));
+            assert_eq!(*first.days().start(), weeks.first);
+            assert_eq!(*last.days().end(), weeks.last);
+        }
+        // `opening`: a strip too short to bring `today` to its last column opens on its first.
+        let weeks = Weeks::of(2026..=2027, WeekStart::Sunday, 900.);
+        assert_eq!(weeks.opening(day(2026, 3, 1)), 0.);
+    }
 }

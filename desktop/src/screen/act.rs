@@ -10,7 +10,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, ClickEvent, Entity, EntityId, InteractiveElement, MouseButton, MouseMoveEvent,
-    Pixels, Point, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
+    Pixels, Point, ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    TouchPhase, Window,
 };
 
 use super::Route;
@@ -24,6 +25,8 @@ use crate::widget::field::{Field, Said};
 pub enum Act {
     /// `Go`: the page `Route` names.
     Go(Route),
+    /// `Now`: All Time's strip back where it opens, on the clock's day.
+    Now,
     /// `PickBackup`: a backup picked in a dialog, imported.
     PickBackup,
     /// `Sync`: the Kindle whose cut serial is given, synced again.
@@ -390,6 +393,53 @@ pub struct Held {
     pub marks: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
     /// `blocks`: the blocks a long page is drawn in, as last laid out.
     pub blocks: Blocks,
+    /// `strip`: how All Time's strip stands scrolled.
+    pub strip: Rc<RefCell<Strip>>,
+}
+
+/// `SLIP`: how far across fingers slip, in px, as they start a scroll down.
+const SLIP: f32 = 3.;
+
+/// `WAY`: how much of a swipe's way, in px, tells whether it runs across or down.
+const WAY: f32 = 40.;
+
+/// `Strip`: how a strip wider than its view stands scrolled.
+#[derive(Default)]
+pub struct Strip {
+    /// `from`: the column the view opens at, `None` until a scroll moves it.
+    pub from: Option<f32>,
+    /// `gone`: how far across and how far down the last [`WAY`] of the swipe under way went.
+    gone: (f32, f32),
+}
+
+impl Strip {
+    /// `scroll` moves the view by `event` where its swipe runs across, answering whether it does:
+    /// a column `pitch` wide and a wheel's line `line`, from the column `opening` the first time
+    /// and as far as the column `most`.
+    pub fn scroll(
+        &mut self,
+        event: &ScrollEvent,
+        line: Pixels,
+        pitch: f32,
+        opening: f32,
+        most: f32,
+    ) -> bool {
+        let by = event.delta.pixel_delta(line).map(f32::from);
+        let fingers = event.delta.precise();
+        // `Moved` under fingers carries a swipe on; a touch, a lift and a wheel's notch start one.
+        if !fingers || event.touch_phase != TouchPhase::Moved {
+            self.gone = (0., 0.);
+        }
+        let (across, down) = (self.gone.0 + by.x.abs(), self.gone.1 + by.y.abs());
+        let kept = (WAY / (across + down)).min(1.);
+        self.gone = (across * kept, down * kept);
+        if across <= down.max(if fingers { SLIP } else { 0. }) {
+            return false;
+        }
+        let to = self.from.unwrap_or(opening) - by.x / pitch;
+        self.from = Some(to.clamp(0., most));
+        true
+    }
 }
 
 /// `Block`: a block of a page, by its kind and its place among the blocks of that kind.
@@ -705,6 +755,7 @@ impl Held {
             slim,
             marks: _,
             blocks: _,
+            strip: _,
         } = self;
         Page {
             link,
@@ -862,6 +913,8 @@ impl Ui {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{ScrollDelta, point, px};
+
     use super::*;
 
     /// `opened` readies `blocks` for a frame of `page` as the window does, `left` where the frame
@@ -875,6 +928,81 @@ mod tests {
     /// `at`: the page `Held::default` draws at `link`, `width` wide.
     fn at(link: &str, width: f32) -> Page {
         Held::default().page(link.to_string(), [width, 600.], 2., 1, None)
+    }
+
+    /// `scrolled` moves `strip` by `delta`, a column and a wheel's line both 10 px, from the column
+    /// 20 as it opens and as far as the column 50.
+    fn scrolled(strip: &mut Strip, delta: ScrollDelta) -> bool {
+        let event = ScrollEvent {
+            delta,
+            ..ScrollEvent::default()
+        };
+        strip.scroll(&event, px(10.), 10., 20., 50.)
+    }
+
+    #[test]
+    fn a_sideways_swipe_moves_a_strip_as_far_as_its_ends() {
+        let mut strip = Strip::default();
+        let swipe = |x: f32, y: f32| ScrollDelta::Pixels(point(px(x), px(y)));
+        assert!(scrolled(&mut strip, swipe(30., 4.)));
+        assert_eq!(strip.from, Some(17.));
+        assert!(scrolled(&mut strip, swipe(-15., 0.)));
+        assert_eq!(strip.from, Some(18.5));
+        assert!(scrolled(&mut strip, swipe(-9000., 0.)));
+        assert_eq!(strip.from, Some(50.));
+        assert!(scrolled(&mut strip, swipe(9000., 0.)));
+        assert_eq!(strip.from, Some(0.));
+    }
+
+    #[test]
+    fn a_scroll_down_the_page_leaves_a_strip_where_it_opened() {
+        let mut strip = Strip::default();
+        let down = ScrollDelta::Pixels(point(px(4.), px(-30.)));
+        assert!(!scrolled(&mut strip, down));
+        assert!(!scrolled(&mut strip, ScrollDelta::Lines(point(0., -3.))));
+        assert_eq!(strip.from, None);
+        assert!(scrolled(&mut strip, ScrollDelta::Lines(point(-2., 0.))));
+        assert_eq!(strip.from, Some(22.));
+        assert!(scrolled(&mut strip, ScrollDelta::Lines(point(0.1, 0.))));
+    }
+
+    /// `swiped` runs `strip` through a swipe as a trackpad reports it, a touch, `first`, and
+    /// `count` events of `by`, answering how many of those moved it.
+    fn swiped(strip: &mut Strip, first: (f32, f32), by: (f32, f32), count: usize) -> usize {
+        let mut sent = |touch_phase, (x, y): (f32, f32)| {
+            let delta = ScrollDelta::Pixels(point(px(x), px(y)));
+            let event = ScrollEvent {
+                delta,
+                touch_phase,
+                ..ScrollEvent::default()
+            };
+            strip.scroll(&event, px(10.), 10., 20., 50.)
+        };
+        assert!(!sent(TouchPhase::Started, (0., 0.)));
+        assert!(!sent(TouchPhase::Started, first));
+        (0..count).filter(|_| sent(TouchPhase::Moved, by)).count()
+    }
+
+    #[test]
+    fn a_swipe_runs_the_way_most_of_it_goes() {
+        // `first`: a pixel astray, which settles nothing for the slow swipe or scroll after it.
+        let mut strip = Strip::default();
+        assert_eq!(swiped(&mut strip, (0., 1.), (-2.5, 0.), 30), 29);
+        assert_eq!(strip.from, Some(27.25));
+        assert_eq!(swiped(&mut strip, (1., 0.), (0., -2.5), 30), 0);
+        assert_eq!(strip.from, Some(27.25));
+        // `by`: a hand's drift, down in a swipe and across in a scroll.
+        assert_eq!(swiped(&mut strip, (-1., -1.), (-10., -6.), 20), 20);
+        assert_eq!(swiped(&mut strip, (-1., -1.), (-6., -10.), 20), 0);
+    }
+
+    #[test]
+    fn a_swipe_turned_down_without_a_lift_is_the_pages_within_its_way() {
+        let mut strip = Strip::default();
+        assert_eq!(swiped(&mut strip, (-1., 0.), (-10., 0.), 20), 20);
+        let down = ScrollDelta::Pixels(point(px(0.), px(-10.)));
+        let held = (0..20).filter(|_| scrolled(&mut strip, down)).count();
+        assert!(held as f32 * 10. <= WAY, "{held}");
     }
 
     #[test]

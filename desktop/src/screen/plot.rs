@@ -5,15 +5,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Corners, Edges, ElementId, Font, FontFallbacks, FontWeight, Hsla,
-    InteractiveElement, IntoElement, MouseMoveEvent, ParentElement, Pixels, SharedString,
-    StatefulInteractiveElement, Styled, TextRun, Window, canvas, div, fill, point, px, quad, size,
-    svg, transparent_black,
+    AnyElement, App, Bounds, Corners, Edges, ElementId, FontWeight, Hsla, InteractiveElement,
+    IntoElement, MouseMoveEvent, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
+    Styled, TextRun, Window, canvas, div, fill, point, px, quad, size, svg, transparent_black,
 };
 
 use super::Act;
 use super::act::Ui;
-use super::style::{Han, SANS};
+use super::style::Face;
 
 /// `Anchor`: where a text stands on its `x`, as `text-anchor` puts it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,6 +261,23 @@ impl Plot {
         self.push(Kind::Slash { x, y, color }, true)
     }
 
+    /// `boxes`: the box of each rect, in the order they were added.
+    #[cfg(test)]
+    pub fn boxes(&self) -> Vec<[f32; 4]> {
+        let of = |part: &Part| match part.kind {
+            Kind::Rect { bounds, .. } => Some(bounds),
+            _ => None,
+        };
+        self.parts.iter().filter_map(of).collect()
+    }
+
+    /// `texts`: where each text stands as [`wide`] reckons it, in the order they were added.
+    #[cfg(test)]
+    pub fn texts(&self) -> Vec<[f32; 4]> {
+        let text = |part: &&Part| matches!(part.kind, Kind::Text { .. });
+        self.parts.iter().filter(text).map(Part::area).collect()
+    }
+
     /// `draw`: the chart as an element `id` names, its parts answering the pointer through `ui`.
     pub fn draw(self, id: impl Into<ElementId>, ui: &Ui) -> AnyElement {
         let Plot {
@@ -346,7 +362,7 @@ impl Plot {
                                 };
                                 let run = TextRun {
                                     len: text.len(),
-                                    font: sans_font(tag, *weight),
+                                    font: Face::Sans.font(tag, *weight),
                                     color: *color,
                                     background_color: None,
                                     underline: None,
@@ -455,17 +471,3 @@ pub const SLASHES: &str = "slashes.svg";
 pub const SLASHES_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 9\" \
      width=\"10\" height=\"9\"><path d=\"M0,9 l4,-9 M6,9 l4,-9\" stroke=\"#000\" \
      stroke-width=\"1.5\" fill=\"none\"/></svg>";
-
-/// `sans_font`: the sans stack of `tag` at `weight`.
-pub fn sans_font(tag: &str, weight: FontWeight) -> Font {
-    let mut font = gpui::font(SANS);
-    font.weight = weight;
-    font.fallbacks = Some(FontFallbacks::from_fonts(
-        Han::of(tag)
-            .sans_stack()
-            .iter()
-            .map(|f| f.to_string())
-            .collect(),
-    ));
-    font
-}

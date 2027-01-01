@@ -2,8 +2,8 @@
 //! convention takes, and one function per kind of block a page is built of.
 
 use gpui::{
-    BoxShadow, Div, FontFallbacks, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Rgba,
-    SharedString, Styled, div, point, px, relative,
+    BoxShadow, Div, Font, FontFallbacks, FontWeight, Hsla, IntoElement, ParentElement, Pixels,
+    Rgba, SharedString, Styled, div, point, px, relative,
 };
 
 use gpui::prelude::FluentBuilder as _;
@@ -144,6 +144,27 @@ impl Face {
         };
         (LINE - ascent - descent) * size / 2.0 + ascent * size
     }
+
+    /// `stack`: the face's first family, and the ones after it under the Han convention of `tag`.
+    fn stack(self, tag: &str) -> (&'static str, FontFallbacks) {
+        let han = Han::of(tag);
+        let (family, rest) = match self {
+            Face::Sans => (SANS, han.sans_stack()),
+            Face::Serif => (SERIF, han.serif_stack()),
+        };
+        let rest = rest.iter().map(|f| f.to_string()).collect();
+        (family, FontFallbacks::from_fonts(rest))
+    }
+
+    /// `font`: the face's stack under `tag` at `weight`, as a shaped run takes it.
+    pub fn font(self, tag: &str, weight: FontWeight) -> Font {
+        let (family, rest) = self.stack(tag);
+        Font {
+            weight,
+            fallbacks: Some(rest),
+            ..gpui::font(family)
+        }
+    }
 }
 
 /// `sink`: how far sans text `size` px stands under sans text `over` px on one baseline.
@@ -170,15 +191,9 @@ pub fn beside_title(baseline: f32) -> Pixels {
 
 /// `face`: `of` set in `face` under the Han convention of `tag`.
 pub fn face<E: Styled>(of: E, face: Face, tag: &str) -> E {
-    let han = Han::of(tag);
-    let (family, rest) = match face {
-        Face::Sans => (SANS, han.sans_stack()),
-        Face::Serif => (SERIF, han.serif_stack()),
-    };
+    let (family, rest) = face.stack(tag);
     let mut of = of.font_family(family);
-    of.text_style().font_fallbacks = Some(FontFallbacks::from_fonts(
-        rest.iter().map(|f| f.to_string()).collect(),
-    ));
+    of.text_style().font_fallbacks = Some(rest);
     of
 }
 

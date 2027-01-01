@@ -1478,7 +1478,7 @@ pub(crate) mod tests {
     }
 
     /// `on_days`: a record holding one sitting of `secs` on each day named.
-    fn on_days(days: &[i64], secs: i64) -> Record {
+    pub(crate) fn on_days(days: &[i64], secs: i64) -> Record {
         let mut record = Record::default();
         for day in days {
             let (y, m, d) = date::civil_from_days(*day);

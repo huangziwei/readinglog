@@ -20,9 +20,9 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyView, App, AppContext as _, AssetSource, Bounds, ClickEvent, Context, DragMoveEvent, Entity,
     ExternalPaths, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
-    MouseMoveEvent, ParentElement, Pixels, Point, PromptButton, PromptLevel, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, canvas, div, point, px, relative, size,
+    MouseMoveEvent, ParentElement, Pixels, Point, PromptButton, PromptLevel, Render, ScrollEvent,
+    ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, point, px, relative, size,
 };
 
 use readinglog_native::date;
@@ -209,7 +209,7 @@ impl Render for Tip {
         let viewport = window.viewport_size();
         let run = gpui::TextRun {
             len: said.len(),
-            font: screen::plot::sans_font("", gpui::FontWeight::NORMAL),
+            font: screen::style::Face::Sans.font("", gpui::FontWeight::NORMAL),
             color: c(look.paper),
             background_color: None,
             underline: None,
@@ -468,9 +468,13 @@ impl Root {
         self.ws = Some(ws);
     }
 
-    /// `show` draws the route again off the record as it now stands, as a page drawn afresh: no
-    /// editor open, no book picked, no cover chosen, every field but the search made again.
+    /// `show` draws the route again off the record as it stands, as a page drawn afresh: no editor
+    /// open, no book picked, no cover chosen, no tip stated, every field but the search made again.
     fn show(&mut self, cx: &mut Context<Self>) {
+        self.tip.update(cx, |tip, cx| {
+            tip.said = None;
+            cx.notify();
+        });
         self.held.close();
         self.held.picked.clear();
         self.held.picked_last = None;
@@ -749,6 +753,7 @@ impl Render for Root {
             self.scroll.set_offset(point(px(0.), px(0.)));
         }
         if left {
+            self.held.strip.take();
             self.drawn = Some(self.route.clone());
         }
         let shown = self.shown();
@@ -918,6 +923,18 @@ impl Render for Root {
             .absolute()
             .size_0()
         };
+        // `sheet`: what `main` scrolls, keeping from it a swipe straight across: GPUI takes one for
+        // a scroll down on a column with no way across.
+        let sheet = div()
+            .pt(px(30.))
+            .px(px(40.))
+            .pb(px(60.))
+            .on_scroll(|event: &ScrollEvent, window, cx| {
+                if event.delta.pixel_delta(window.line_height()).y == px(0.) {
+                    cx.stop_propagation();
+                }
+            })
+            .child(page.main);
         let main = div()
             .id("main")
             .flex_1()
@@ -925,7 +942,10 @@ impl Render for Root {
             .h_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(div().pt(px(30.)).px(px(40.)).pb(px(60.)).child(page.main));
+            .on_scroll(cx.listener(|root, event: &ScrollEvent, window, cx| {
+                root.ui.tell_tip(None, event.position, window, cx)
+            }))
+            .child(sheet);
         style::body(&look, &page.lang)
             .id("root")
             .size_full()

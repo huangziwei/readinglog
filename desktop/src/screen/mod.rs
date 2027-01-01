@@ -26,9 +26,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, Div, ElementId, Entity, InteractiveElement, IntoElement,
-    MouseButton, ObjectFit, ParentElement, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, StyledImage, canvas, div, img, linear_color_stop, linear_gradient, px, relative,
+    AnyElement, App, AppContext as _, Div, ElementId, Entity, FontWeight, InteractiveElement,
+    IntoElement, MouseButton, ObjectFit, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, StyledImage, TextRun, WindowTextSystem, canvas, div, img,
+    linear_color_stop, linear_gradient, px, relative,
 };
 
 use readinglog_native::date;
@@ -561,12 +562,12 @@ impl Shown {
             .unwrap_or_else(|| crate::kindles::model(serial).to_string())
     }
 
-    /// `years`: the years holding a sitting, newest first.
+    /// `years`: the [`rhythm::years`] of the record, newest first, none of an empty one.
     fn years(&self) -> Vec<i64> {
-        let year = |at: Option<&(i64, i64)>| at.map(|(day, _)| date::civil_from_days(*day).0);
-        match (year(self.stats.days.first()), year(self.stats.days.last())) {
-            (Some(first), Some(last)) => (first..=last).rev().collect(),
-            _ => Vec::new(),
+        let days = &self.stats.days;
+        match days.is_empty() {
+            true => Vec::new(),
+            false => rhythm::years(days, self.today).rev().collect(),
         }
     }
 
@@ -717,10 +718,7 @@ pub fn page(
     let (title, main) = match &route {
         Route::Today => (s.today.to_string(), day::page(&cx, shown.today, true)),
         Route::Day(day) => (date::long_day(*day, s), day::page(&cx, *day, false)),
-        Route::Span(Span::AllTime, _) => (
-            s.all_time.to_string(),
-            rhythm::all_time(&cx, &shown.years()),
-        ),
+        Route::Span(Span::AllTime, _) => (s.all_time.to_string(), rhythm::all_time(&cx)),
         Route::Span(span, day) => (span.name(*day, cx.week, s), rhythm::span(&cx, *span, *day)),
         Route::Books {
             shelf,
@@ -1073,6 +1071,18 @@ impl Ctx<'_> {
             .into_any_element()
     }
 
+    /// `wide`: how wide `said` sets on one line, `size` px of `face` in `weight`.
+    fn wide(&self, said: &str, face: style::Face, weight: FontWeight, size: f32) -> f32 {
+        let text = WindowTextSystem::new(self.app.borrow().text_system().clone());
+        let run = TextRun {
+            len: said.len(),
+            font: face.font(&self.tag, weight),
+            ..TextRun::default()
+        };
+        let line = text.layout_line(said, px(size), &[run], None);
+        line.width.into()
+    }
+
     /// `columns`: how many columns `least` wide at the least and `gap` apart `room` holds, one at
     /// the least.
     fn columns(&self, room: f32, least: f32, gap: f32) -> u16 {
@@ -1233,7 +1243,7 @@ fn or_page<'a>(tag: &'a str, page: &'a str) -> &'a str {
     }
 }
 
-/// `side`: the sidebar: under `shown`, the screens, the years with reading, a Kindle plugged in and
+/// `side`: the sidebar: under `shown`, the screens, the record's years, a Kindle plugged in and
 /// the way to a backup; under any record, the way to the settings.
 #[allow(clippy::too_many_arguments)]
 fn side(
